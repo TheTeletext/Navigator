@@ -25,3 +25,9 @@ tools/__pycache__/
 /nav_ruffle.dll
 /third_party/ruffle/target/
 !/third_party/ruffle/vendor/**
+
+# The two document libraries: what their build scripts make.
+/third_party/mupdf/build/
+/third_party/mupdf/generated/resources/fonts/han/
+/third_party/mupdf/generated/resources/fonts/droid/
+/third_party/djvulibre/build/

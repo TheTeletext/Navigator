@@ -1,0 +1,37 @@
+DjVuLibre upstream commit 5099075399386c6878e29cc925003ca9c963d4ad
+Leon Bottou <upstream>, 2026-12-05 22:26:55 -0500
+Fixes for bug 373
+
+diff --git a/libdjvu/DjVuMessageLite.cpp b/libdjvu/DjVuMessageLite.cpp
+index 8bba3e0..770a689 100644
+--- a/libdjvu/DjVuMessageLite.cpp
++++ b/libdjvu/DjVuMessageLite.cpp
+@@ -357,8 +357,13 @@ DjVuMessageLite::InsertArg( GUTF8String &message,
+     {
+       const int n=format_start+target.length()+1;
+       const int format_end=message.search((unsigned long)'!',n);
+-      if(format_end > format_start)
+-      { 
++      if (format_end <= format_start) {
++        // This is insane. Not only this code makes no sense when
++        // formats in message strings are illegal, but nothing
++        // prevents a substitution to create new and possibly illegal
++        // format strings!
++        break;
++      } else {
+         const int len=1+format_end-n;
+         if(len && isascii(message[n-1]))
+         {
+diff --git a/libdjvu/GURL.cpp b/libdjvu/GURL.cpp
+index b4965e6..2203923 100644
+--- a/libdjvu/GURL.cpp
++++ b/libdjvu/GURL.cpp
+@@ -317,7 +317,7 @@ GURL::beautify_path(GUTF8String xurl)
+   }
+ #endif
+   // Process /../
+-  while((ptr=strstr(start, "/../")))
++  while((ptr=strstr(start, "/../")) && (ptr > start))
+   {
+     for(char * ptr1=ptr-1;(ptr1>=start);ptr1--)
+     {

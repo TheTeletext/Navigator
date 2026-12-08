@@ -82,8 +82,12 @@ set CFLAGS_GWB=-O2 -fstack-protector-strong -D_WIN32 -Isrc ^
 @REM Link: Windows in-box libraries only. -lbcrypt is the CNG SHA-256 that
 @REM verifies a downloaded installer (src\suite_sha256.c); -lwinhttp serves
 @REM the updater and the HTTPS fetches; -lshell32 opens outbound links in
-@REM the system browser. No vendored crypto.
-set LDFLAGS=-s -Wl,--no-insert-timestamp -lbcrypt -lws2_32 -lcomctl32 -lcomdlg32 -lgdi32 -lgdiplus -lmsimg32 -lole32 -loleaut32 -luuid -lwinmm -lwinhttp -lusp10 -lshell32 -static -mwindows -Wl,--dynamicbase -Wl,--nxcompat -Wl,--high-entropy-va -lssp
+@REM the system browser. -lsecur32 -lcrypt32 (Navigator 2.1, 2026-11-30) are
+@REM the Windows Schannel TLS client and the certificate API behind
+@REM src\suite_tls.c, the secure module the Gemini tab uses. No vendored crypto.
+@REM -lncrypt (2026-11-30): the Windows key storage provider that holds the
+@REM Gemini identities' keys (src\gemini_ident.c).
+set LDFLAGS=-s -Wl,--no-insert-timestamp -lbcrypt -lws2_32 -lcomctl32 -lcomdlg32 -lgdi32 -lgdiplus -lmsimg32 -lole32 -loleaut32 -luuid -lwinmm -lwinhttp -lsecur32 -lcrypt32 -lncrypt -lusp10 -lshell32 -static -mwindows -Wl,--dynamicbase -Wl,--nxcompat -Wl,--high-entropy-va -lssp
 
 @REM TARGET may be preset (e.g. while an operator copy holds the exe open).
 if not defined TARGET set TARGET=TeletextNavigator.exe
@@ -133,11 +137,41 @@ for %%f in (sockets_win win_stubs) do (
 )
 
 echo Compiling Navigator shell and modules...
-for %%f in (suite_shell suite_w31 suite_infodlg suite_w98dlg channel_add suite_config home_module suite_help suite_fonts suite_branding suite_clipboard suite_logo suite_netgate cdf_model channel_store web_channels web_toolbar http_fetch suite_sha256 suite_update audio_format_detect wav_parser tsp_metafile truespeech_decoder wais_module arpamail_module archie_ardp archie_module line_conn ftp_ctrl ftp_fetch ftp_list ftp_module nntp_client news_mime newsgroups_module vt_term telnet_proto finger_proto qotd_proto telnet_module irc_client irc_module rip_ega rip_parser rip_tty rip_text rip_button rip_hershey_data rip_font8x8_data ripscrip_module ansi_term bbs_module naplps_surface naplps_decode naplps_font_data naplps_module minitel_decode minitel_screen minitel_font_data minitel_view cuseeme_proto cuseeme_video cuseeme_deltamod cuseeme_mulaw cuseeme_idvi cuseeme_mac cuseeme_module audio_meter_service suite_sites ws_proto) do (
+for %%f in (suite_shell suite_w31 suite_infodlg suite_w98dlg channel_add suite_config home_module suite_help suite_fonts suite_branding suite_clipboard suite_logo suite_netgate cdf_model channel_store web_channels web_toolbar http_fetch suite_sha256 suite_update audio_format_detect wav_parser tsp_metafile truespeech_decoder wais_module wais_title arpamail_module archie_ardp archie_module line_conn ftp_ctrl ftp_fetch ftp_list ftp_module nntp_client news_mime newsgroups_module vt_term telnet_proto finger_proto qotd_proto telnet_module irc_client irc_module rip_ega rip_parser rip_tty rip_text rip_button rip_hershey_data rip_font8x8_data ripscrip_module ansi_term bbs_module naplps_surface naplps_decode naplps_font_data naplps_module minitel_decode minitel_screen minitel_font_data minitel_view cuseeme_proto cuseeme_video cuseeme_deltamod cuseeme_mulaw cuseeme_idvi cuseeme_mac cuseeme_module audio_meter_service suite_sites ws_proto suite_tls gemini_tofu gemini_ident gemini_client gemtext gemini_view gemini_dump gemini_paint gemini_ui gemini_module doc_kind docview_module glyph_text dict_client webster_client dict_module) do (
     echo   %%f.c
     %CC% %CFLAGS_SUITE% -c -o src\%%f.o src\%%f.c
     if errorlevel 1 exit /b 1
 )
+@REM 2026-12-06 B2 (docs/2026-12-06_Document_Viewer_B2.md): the document
+@REM render helper links the lean static MuPDF (AGPL) built by
+@REM third_party\mupdf\nav_build_mupdf.sh; its include path is confined to
+@REM docrender_helper.c. The client side is an ordinary Navigator TU.
+set MUPDF_LIB=third_party\mupdf\build\release-tofu-tofu_cjk_ext
+if not exist %MUPDF_LIB%\libmupdf.a (
+    echo MuPDF is not built: run third_party\mupdf\nav_build_mupdf.sh in an MSYS2 UCRT64 shell first.
+    exit /b 1
+)
+@REM B3 (docs/2026-12-06_Document_Viewer_B3.md): DjVu in the same helper, by
+@REM the static DjVuLibre (GPL-2+) of third_party\djvulibre. Its C API header
+@REM is seen by docrender_djvu.c alone; DDJVUAPI= is the static form.
+set DJVU_LIB=third_party\djvulibre\build
+if not exist %DJVU_LIB%\libdjvulibre.a (
+    echo DjVuLibre is not built: run third_party\djvulibre\nav_build_djvulibre.sh in an MSYS2 UCRT64 shell first.
+    exit /b 1
+)
+echo   docrender_djvu.c
+%CC% %CFLAGS_SUITE% -DDDJVUAPI= -DMINILISPAPI= -Ithird_party\djvulibre\libdjvu -c -o src\docrender_djvu.o src\docrender_djvu.c
+if errorlevel 1 exit /b 1
+echo   docrender_client.c
+%CC% %CFLAGS_SUITE% -c -o src\docrender_client.o src\docrender_client.c
+if errorlevel 1 exit /b 1
+echo   docrender_selftest.c
+%CC% %CFLAGS_SUITE% -c -o src\docrender_selftest.o src\docrender_selftest.c
+if errorlevel 1 exit /b 1
+echo   docrender_helper.c (MuPDF render helper, -Ithird_party\mupdf\include)
+%CC% %CFLAGS_SUITE% -Ithird_party\mupdf\include -c -o src\docrender_helper.o src\docrender_helper.c
+if errorlevel 1 exit /b 1
+
 echo Compiling the vendored Zmodem receive core (mbzm, MIT)...
 for %%f in (zserial zheaders znumbers crc16 crc32) do (
     echo   third_party\mbzm\%%f.c
@@ -233,6 +267,24 @@ echo   gopher_plus_dlg.c (Gopher+ Choose a View and form dialogs)
 %CC% %CFLAGS_SUITE% -c -o src\gopher_plus_dlg.o src\gopher_plus_dlg.c
 if errorlevel 1 exit /b 1
 
+@REM 2026-12-05 the Newspaper module (docs\2026-12-05_Navigator_Newspaper_Module.md):
+@REM Navigator's one modern engine, a declared exception like the Gemini tab.
+@REM The WebView2 host is the only TU that includes WebView2.h (CFLAGS_WV2;
+@REM its ~295 IID warnings are harmless and silenced on success); the
+@REM newspaper units use CFLAGS_NEWS. No new libraries: WebView2Loader.dll
+@REM is loaded at run time and ships beside the exe.
+echo   webview2_host_service.c (the Newspaper's locked view, uses CFLAGS_WV2)
+%CC% %CFLAGS_WV2% -c -o src\webview2_host_service.o src\webview2_host_service.c 2>nul
+if errorlevel 1 (
+    %CC% %CFLAGS_WV2% -c -o src\webview2_host_service.o src\webview2_host_service.c
+    exit /b 1
+)
+for %%f in (newspaper_service newspaper_module newspaper_picker newspaper_print) do (
+    echo   %%f.c
+    %CC% %CFLAGS_NEWS% -c -o src\%%f.o src\%%f.c
+    if errorlevel 1 exit /b 1
+)
+
 echo   suite.rc (icon + embedded fonts + version resource)
 %WINDRES% -i src\suite.rc -O coff -o src\suite_res.o
 if errorlevel 1 exit /b 1
@@ -249,7 +301,7 @@ echo Linking %TARGET%...
     src\suite_clipboard.o src\suite_logo.o ^
     src\suite_netgate.o src\cdf_model.o src\channel_store.o src\web_channels.o src\web_toolbar.o src\desktop_items.o ^
     src\http_fetch.o src\suite_sha256.o src\suite_update.o ^
-    src\wais_module.o src\arpamail_module.o src\web_module.o ^
+    src\wais_module.o src\wais_title.o src\arpamail_module.o src\web_module.o ^
     src\archie_ardp.o src\archie_module.o src\line_conn.o src\ftp_ctrl.o src\ftp_fetch.o src\ftp_list.o src\ftp_module.o ^
     src\nntp_client.o src\news_mime.o src\newsgroups_module.o ^
     src\web_module_cdf.o %FLASH_OBJS% ^
@@ -284,6 +336,15 @@ echo Linking %TARGET%...
     src\cuseeme_proto.o src\cuseeme_video.o src\cuseeme_deltamod.o ^
     src\cuseeme_mulaw.o src\cuseeme_idvi.o src\cuseeme_mac.o src\cuseeme_module.o ^
     src\audio_meter_service.o src\suite_sites.o src\ws_proto.o ^
+    src\suite_tls.o src\gemini_tofu.o src\gemini_ident.o src\gemini_client.o src\gemtext.o ^
+    src\gemini_view.o src\gemini_dump.o src\gemini_paint.o src\gemini_ui.o src\gemini_module.o ^
+    src\doc_kind.o src\docview_module.o ^
+    src\glyph_text.o src\dict_client.o src\webster_client.o src\dict_module.o ^
+    src\docrender_client.o src\docrender_helper.o src\docrender_selftest.o src\docrender_djvu.o ^
+    %MUPDF_LIB%\libmupdf.a %MUPDF_LIB%\libmupdf-third.a -luserenv ^
+    %DJVU_LIB%\libdjvulibre.a -lstdc++ ^
+    src\webview2_host_service.o src\newspaper_service.o src\newspaper_module.o ^
+    src\newspaper_picker.o src\newspaper_print.o ^
     src\suite_res.o ^
     %LDFLAGS%
 if errorlevel 1 exit /b 1

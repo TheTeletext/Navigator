@@ -135,7 +135,10 @@ mkdir "%PAYLOAD%"
 mkdir "%PAYLOAD%\LICENSES"
 
 copy /y "%ROOT%\TeletextNavigator.exe"     "%PAYLOAD%\" >nul || exit /b 1
-copy /y "%ROOT%\README.TXT"                "%PAYLOAD%\README.TXT"  >nul || exit /b 1
+@REM 2026-12-05 the Newspaper module: its WebView2 loader (tracked in the repo
+@REM root); its SDK licence texts arrive with licenses\*.txt below.
+copy /y "%ROOT%\WebView2Loader.dll"        "%PAYLOAD%\" >nul || exit /b 1
+copy /y "%ROOT%\README.TXT"               "%PAYLOAD%\README.TXT"  >nul || exit /b 1
 copy /y "%ROOT%\COPYING"                   "%PAYLOAD%\LICENSE.TXT" >nul || exit /b 1
 copy /y "%ROOT%\THIRD-PARTY-NOTICES.md"    "%PAYLOAD%\NOTICES.TXT" >nul || exit /b 1
 copy /y "%ROOT%\licenses\*.txt"            "%PAYLOAD%\LICENSES\"   >nul || exit /b 1

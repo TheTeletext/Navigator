@@ -113,7 +113,7 @@ files are rendered here as "(C)".
   copy).
 - Used for: the F3 Gopher client's rendering font.
 
-## GCC runtime (libgcc, libssp)
+## GCC runtime (libgcc, libssp, libstdc++)
 
 - Upstream origin: the GNU Compiler Collection (MinGW-w64 / MSYS2
   UCRT64 toolchain). Navigator links these runtime libraries
@@ -124,6 +124,18 @@ files are rendered here as "(C)".
 - License text: https://www.gnu.org/licenses/gcc-exception-3.1.html
 - Used for: compiler runtime support and stack-smashing protection
   (`-fstack-protector-strong`, `-lssp`) in the shipped binary.
+  Since the Document viewer, also the C++ runtime (libstdc++) that
+  DjVuLibre needs.
+
+## MinGW-w64 runtime and winpthreads
+
+- What they are: the C runtime start-up and helper code, and the thread
+  library, of the MinGW-w64 project (https://www.mingw-w64.org/), which the
+  MSYS2 UCRT64 toolchain links into every program it builds.
+- Copyright and licence: the MinGW-w64 project and its contributors;
+  permissive licences, with code by Lockless Inc. (BSD, 3 clauses) in
+  winpthreads. Shipped whole as `LICENSES/LICENSE.mingw-w64.txt`, from the
+  toolchain's `COPYING.MinGW-w64-runtime.txt` and winpthreads `COPYING`.
 
 ## Hershey Fonts (RIPscrip stroked fonts 1 to 10)
 
@@ -697,3 +709,129 @@ implied.
   Public License v3.0 or later like the program; it is built from
   `manual/` and `help/src/` with Typst (Apache-2.0), a build-time tool
   that is not distributed.
+
+## Microsoft WebView2 SDK (the Newspaper)
+
+- What it is: `WebView2Loader.dll`, Microsoft's small loader that finds
+  the Microsoft Edge WebView2 Runtime on the user's computer and starts
+  it. Navigator loads it at run time (`src/webview2_host_service.c`) only
+  when the Newspaper is first opened. It is
+  installed beside `TeletextNavigator.exe`.
+- Version and origin: 1.0.4022.49, byte-identical (sha256
+  `12f77089...8c55`) to the x64 loader in Microsoft's
+  `Microsoft.Web.WebView2` 1.0.4022.49 NuGet package
+  (https://www.nuget.org/packages/Microsoft.Web.WebView2). The repository
+  also holds that package's two public headers, `WebView2.h` and
+  `WebView2EnvironmentOptions.h` (`third_party/webview2/build/native/include/`,
+  identical to the package's), which the build reads.
+- Licence: the package's own BSD-style licence, "Copyright (C) Microsoft
+  Corporation. All rights reserved.", shipped verbatim as
+  `LICENSES/LICENSE.webview2-sdk.txt`, with the package's notice file as
+  `LICENSES/NOTICE.webview2-sdk.txt`.
+- Not shipped: the WebView2 Runtime itself (the browser engine). It is
+  a part of Windows on Windows 11, updated by Microsoft (the Evergreen
+  Runtime); Navigator neither includes nor installs it. Without it only
+  the Newspaper is affected, and it says so.
+
+## Internet Archive BookReader (shown in the Newspaper, not shipped)
+
+- What it is: the page reader the Newspaper displays. It is
+  SERVED by The Teletext's reader site, https://newspaper.teletext.ca/,
+  and runs inside the Newspaper's WebView2 view. It is not compiled into
+  Navigator, not installed by it and not kept in this repository.
+- Licence: GNU Affero General Public License v3.0
+  (https://github.com/internetarchive/bookreader). The reader site serves
+  it unmodified, version 5.0.0-121, with its complete corresponding
+  source beside it (`/bookreader/bookreader-5.0.0-121.tgz` and
+  `/bookreader/src/` on that site).
+
+## MuPDF (PDF documents, compiled into Navigator)
+
+- What it is: the library that draws PDF documents in the Document
+  viewer. It runs only in the viewer's separate process, which has no
+  network access (`src/docrender_helper.c`).
+- Version and origin: 1.28.7, https://mupdf.com/, by Artifex Software, Inc.
+  Vendored at `third_party/mupdf/`, with the parts Navigator does not
+  compile left out.
+- Licence: **GNU Affero General Public License v3.0 or later**
+  (`third_party/mupdf/COPYING`), shipped as `LICENSES/LICENSE.mupdf.txt`.
+- **Modified by Teletext Navigator**: a switch that keeps JPEG 2000
+  pictures from being decoded. The changes, marked in the source, and
+  what was left out are listed in `third_party/mupdf/NAVIGATOR-CHANGES.md`,
+  shipped as `LICENSES/CHANGES.mupdf.txt`.
+- Complete corresponding source: `third_party/mupdf/` in Navigator's
+  source, with the script that builds it (`nav_build_mupdf.sh`).
+- Parts of MuPDF by others, compiled in: AES by Christophe Devine (BSD),
+  Arcfour by Kalle Kaukonen (BSD), MD5 by Alexander Peslyak and SHA-2 from
+  7-Zip and Crypto++ (public domain), number printing by Florian Loitsch
+  (MIT), the Unicode database UCDN by Grigori Goronzy (ISC), the ICC header
+  by SunSoft (MIT), `strverscmp` from musl (MIT), icons from Open Iconic by
+  Waybury and by Michael Amprimo (MIT). Their notices, from the source
+  files: `LICENSES/LICENSE.mupdf-portions.txt`.
+
+### The libraries MuPDF uses
+
+All are in `third_party/mupdf/thirdparty/`, as MuPDF distributes them, and
+are compiled into Navigator.
+
+- **FreeType** (fonts), David Turner, Robert Wilhelm and Werner Lemberg.
+  Offered under the FreeType License or the GPL; Navigator uses it under
+  the **FreeType License**. Portions of this software are copyright (C)
+  1996-2026 The FreeType Project (https://www.freetype.org). All rights
+  reserved. `LICENSES/LICENSE.freetype.txt`, from `freetype/LICENSE.TXT`,
+  `freetype/docs/FTL.TXT` and the notice in `freetype/src/base/fthash.c`.
+- **libjpeg** (JPEG pictures). **This software is based in part on the
+  work of the Independent JPEG Group.** Copyright (C) 1991-2026, Thomas G.
+  Lane, Guido Vollbeding. `LICENSES/LICENSE.libjpeg.txt`, from
+  `libjpeg/README`. Compiled twice, unmodified: once for MuPDF, with
+  MuPDF's settings, and once for DjVuLibre.
+- **Little CMS 2** (colour), Marti Maria Saguer. MIT.
+  `LICENSES/LICENSE.lcms2.txt`, from `lcms2/LICENSE`.
+- **OpenJPEG** (JPEG 2000 pictures), Universite catholique de Louvain and
+  others. BSD, 2 clauses. `LICENSES/LICENSE.openjpeg.txt`, from
+  `openjpeg/LICENSE` and the notice in `openjpeg/src/lib/openjp2/ht_dec.c`.
+- **zlib** (compression), Jean-loup Gailly and Mark Adler. zlib licence.
+  `LICENSES/LICENSE.zlib.txt`, from `zlib/LICENSE`.
+- **jbig2dec** (JBIG2 pictures), Artifex Software, Inc. GNU AGPL v3.0 or
+  later. `LICENSES/LICENSE.jbig2dec.txt`, from `jbig2dec/LICENSE`.
+
+### The fonts and tables MuPDF brings
+
+Compiled into Navigator unmodified, for documents that do not carry their
+own fonts.
+
+- **The base 14 fonts** (Nimbus Roman, Nimbus Sans, Nimbus Mono PS,
+  Standard Symbols PS, Dingbats), (URW)++ Design & Development. SIL Open
+  Font License 1.1. `LICENSES/LICENSE.urw-fonts.txt`, from
+  `third_party/mupdf/resources/fonts/urw/OFL.txt`.
+- **Droid Sans Fallback** (Chinese, Japanese, Korean), The Android Open
+  Source Project. Apache License 2.0. `LICENSES/LICENSE.droid-font.txt`,
+  from `third_party/mupdf/resources/fonts/droid/NOTICE`.
+- **CMap resources** (character code tables), Adobe Systems Incorporated.
+  BSD, 3 clauses. `LICENSES/LICENSE.adobe-cmaps.txt`, from
+  `third_party/mupdf/resources/README` and the notice in the CMap files.
+
+## DjVuLibre (DjVu documents, compiled into Navigator)
+
+- What it is: the library that draws DjVu documents in the Document
+  viewer, in the same separate process without network access
+  (`src/docrender_djvu.c`).
+- Version and origin: 3.5.30, https://djvu.sourceforge.net/. The library
+  alone, vendored at `third_party/djvulibre/`.
+- Copyright, from `third_party/djvulibre/COPYRIGHT`: (c) 2002 Leon Bottou
+  and Yann Le Cun; (c) 2001 AT&T; derived from the DjVu (r) Reference
+  Library, (c) 1999-2001 LizardTech, Inc.
+- Licence: **GNU General Public License v2.0 or later**
+  (`third_party/djvulibre/COPYING`), shipped as `LICENSES/GPL-2.0.txt`.
+  "Or later" lets it be combined with Navigator's AGPLv3.
+- LizardTech's patent grant is part of that `COPYRIGHT` file, shipped
+  whole as `LICENSES/LICENSE.djvulibre.txt`. The two LizardTech letters are
+  in `third_party/djvulibre/doc/` (`lizard2002.djvu`, `lizard2007.djvu`).
+- **Modified by Teletext Navigator**: 3.5.30 with eight later security
+  fixes from DjVuLibre's own repository, two parts of them left out, and
+  one compiler fix. Every commit is listed, with the reasons, in
+  `third_party/djvulibre/NAVIGATOR-CHANGES.md`, shipped as
+  `LICENSES/CHANGES.djvulibre.txt`.
+- Complete corresponding source: `third_party/djvulibre/` in Navigator's
+  source, with the script that builds it (`nav_build_djvulibre.sh`).
+- Its JPEG decoder is the Independent JPEG Group's libjpeg, above.

@@ -1,0 +1,27 @@
+DjVuLibre upstream commit c332a31c809d72be0d0dfd62492b0e931c1505a4
+Leon Bottou <upstream>, 2026-11-04 10:19:09 -0500
+using uint64_t in a few strategic places.
+LEFT OUT: the GRect.cpp part (see NAVIGATOR-CHANGES.md)
+
+diff --git a/libdjvu/IW44Image.cpp b/libdjvu/IW44Image.cpp
+index 4a1797e..f947daf 100644
+--- a/libdjvu/IW44Image.cpp
++++ b/libdjvu/IW44Image.cpp
+@@ -78,6 +78,7 @@
+ 
+ #include <stddef.h>
+ #include <stdlib.h>
++#include <stdint.h>
+ #include <string.h>
+ #include <math.h>
+ #include "MMX.h"
+@@ -595,7 +596,8 @@ IW44Image::Map::Map(int w, int h)
+ {
+   bw = (w+0x20-1) & ~0x1f;
+   bh = (h+0x20-1) & ~0x1f;
+-  nb = (unsigned int)(bw*bh) / (32 * 32);
++  uint64_t np = (uint64_t)bw * (uint64_t)bh;
++  nb = np / (32 * 32);
+   blocks = new IW44Image::Block[nb];
+   top = IWALLOCSIZE;
+ }

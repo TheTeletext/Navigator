@@ -124,9 +124,20 @@ int suite_clipboard_put_wtext(HWND owner, const wchar_t *text)
 int suite_clipboard_context_menu(HWND owner, int x, int y,
                                  int can_copy, int can_select_all)
 {
+    return suite_clipboard_link_menu(owner, x, y, can_copy, can_select_all, -1);
+}
+
+int suite_clipboard_link_menu(HWND owner, int x, int y,
+                              int can_copy, int can_select_all, int on_link)
+{
     HMENU menu = CreatePopupMenu();
     UINT  cmd;
     if (!menu) return 0;
+    if (on_link >= 0) {
+        AppendMenuA(menu, MF_STRING | (on_link ? 0u : (UINT)MF_GRAYED),
+                    SUITE_CTX_SAVE_LINK, "Save link as...");
+        AppendMenuA(menu, MF_SEPARATOR, 0, NULL);
+    }
     AppendMenuA(menu, MF_STRING | (can_copy ? 0u : (UINT)MF_GRAYED),
                 SUITE_CTX_COPY, "Copy\tCtrl+C");
     AppendMenuA(menu, MF_STRING | (can_select_all ? 0u : (UINT)MF_GRAYED),

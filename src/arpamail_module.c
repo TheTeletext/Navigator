@@ -49,26 +49,32 @@
  * opaque string. The default To: is "INFO@TELETEXT". INFO is
  * server-side always-valid and bypasses the allowlist.
  *
- * LONE-PERIOD LIMITATION: per RFC 765, the inline body ends at the
- * first line whose entire content is exactly one period. There is no
- * dot-stuffing and no transparency. A user body line of exactly one
- * period cannot be transmitted; the server reads it as the terminator
- * and any text after it is read as FTP commands. The client does NOT
- * silently rewrite, escape, or strip such a line. The limitation is
- * documented-only; no UI affordance surfaces it in the F2 module.
+ * LONE-PERIOD SUBMIT: per RFC 765, the inline body ends at the first line
+ * whose entire content is exactly one period. Typing that line in the
+ * Message box and pressing Enter IS the submit, and since 2026-12-06 the
+ * only one (the Send button and Ctrl+Enter are gone;
+ * docs/2026-12-06_Navigator_Desktop_Icons_and_ARPANET_Submit.md). The
+ * first such line ends the mail wherever it is: there is no dot-stuffing
+ * and no transparency, so it can never be mail text, and nothing after it
+ * is transmitted. With no line above it the message is empty, and the
+ * server declines it (550): not locked, so a line can be added.
+ *
+ * MODERN ACCOMMODATION: a 1980 user typed each line straight to the
+ * server after the 354. Here the message is composed and edited locally,
+ * and goes to the server when the period line is entered.
  *
  * BODY SANITIZATION: CRLF normalization (lone CR or LF promoted to
  * CRLF), ASCII control stripping (CR, LF, TAB preserved), ANSI escape
  * removal. 2048-byte soft cap (matches the server's MAX_MSG_SIZE).
- * The cap is soft in the UI byte counter; Send is not blocked on
- * over-cap and the server emits the authentic 552.
+ * The cap is soft in the UI byte counter; an over-cap message is still
+ * submitted and the server emits the authentic 552.
  *
- * UI SESSION GATE: the wire is stateless (Connect, Send, and
+ * UI SESSION GATE: the wire is stateless (Connect, each submit, and
  * Disconnect each open and close their own socket). The g_a_connected
  * flag is the UI's session state and controls which fields are
  * reachable. Pre-connect: only Server/Port/Connect enabled. Connected:
- * To/Body/Clear/Disconnect enabled, Server/Port/Connect locked. Send
- * additionally gated on the connected flag.
+ * To/Body/Clear/Disconnect enabled, Server/Port/Connect locked. The body
+ * is disabled until connected, so nothing can be submitted before that.
  *
  * CONNECT PROBE: banner-only. TCP connect, read the 220 greeting,
  * close socket without QUIT and without any further command. The 220
@@ -119,7 +125,7 @@
 #define IDC_ARPA_CONNECT_BTN    2003
 #define IDC_ARPA_TO_EDIT        2004
 #define IDC_ARPA_BODY_EDIT      2005
-#define IDC_ARPA_SEND_BTN       2006
+/* 2006 was the Send button, gone since 2026-12-06 */
 #define IDC_ARPA_CLEAR_BTN      2007
 #define IDC_ARPA_DISCONNECT_BTN 2008
 
@@ -130,8 +136,8 @@ static HWND g_a_connect_btn, g_a_disconnect_btn;   /* 2026-11-11: Disconnect
 static HWND g_a_proto_lbl;
 static HWND g_a_to_lbl,     g_a_to_edit;
 static HWND g_a_body_lbl,   g_a_body_edit;
-static HWND g_a_count_lbl;
-static HWND g_a_send_btn,   g_a_clear_btn;
+static HWND g_a_count_lbl,  g_a_hint_lbl;
+static HWND g_a_clear_btn;
 
 static WNDPROC g_orig_to_proc   = NULL;
 static WNDPROC g_orig_body_proc = NULL;
@@ -141,18 +147,16 @@ static char g_a_active_port[16];
 
 static BOOL g_a_controls_created = FALSE;
 
-/* UI session gate. The wire is stateless (Connect/Send/Disconnect each
+/* UI session gate. The wire is stateless (Connect/submit/Disconnect each
  * open and close their own socket); this flag is the UI's "connected"
  * state and controls which fields are reachable. Pre-connect: only
  * Server/Port/Connect enabled; connected: To/Body/Clear/Disconnect
- * enabled, Server/Port/Connect locked, Send additionally gated on the
- * connected flag. */
+ * enabled, Server/Port/Connect locked. */
 static BOOL g_a_connected = FALSE;
 
-/* Post-submit lock per blueprint 4.3. Set TRUE on a 2xx final reply
- * for either submit path; cleared on Reset (Clear while locked) and
- * on Disconnect. When TRUE the Send-enable expression in the counter
- * helper goes FALSE and the Message edit is EM_SETREADONLY TRUE. */
+/* Post-submit lock per blueprint 4.3. Set TRUE on the 250 final reply;
+ * cleared on Reset (Clear while locked) and on Disconnect. When TRUE the
+ * Message edit is EM_SETREADONLY TRUE and arpa_submit does nothing. */
 static BOOL g_a_locked = FALSE;
 
 /* ------------------------------------------------------------------ */
@@ -220,12 +224,10 @@ static size_t arpa_sanitize_body(const char *src, size_t src_len,
 }
 
 /* ------------------------------------------------------------------ */
-/* Live byte counter: update label as user types in body. Send is      */
-/* enabled iff the UI is in the connected state. We do NOT gate Send   */
-/* on body length: clicking Send with an empty or over-cap body runs   */
-/* the full MAIL handshake and lets the server speak its authentic     */
-/* reply (e.g. 552 for over-cap). No local pre-emption of wire         */
-/* outcomes.                                                           */
+/* Live byte counter: update label as user types in body. An empty or  */
+/* over-cap body is never refused here: the submit runs the full MAIL  */
+/* handshake and lets the server speak its authentic reply (e.g. 552   */
+/* for over-cap). No local pre-emption of wire outcomes.               */
 /* ------------------------------------------------------------------ */
 
 static void arpa_update_byte_counter(void)
@@ -236,8 +238,6 @@ static void arpa_update_byte_counter(void)
               len, ARPA_MAX_BODY,
               len > ARPA_MAX_BODY ? "  (over cap)" : "");
     SetWindowTextA(g_a_count_lbl, buf);
-
-    EnableWindow(g_a_send_btn, (g_a_connected && !g_a_locked) ? TRUE : FALSE);
 }
 
 /* ------------------------------------------------------------------ */
@@ -258,8 +258,6 @@ static void arpa_set_connected_state(BOOL connected)
     EnableWindow(g_a_body_edit,       connected);
     EnableWindow(g_a_clear_btn,       connected);
 
-    /* Send is gated on the connected flag (set inside the counter
-     * helper for consistency). */
     arpa_update_byte_counter();
 }
 
@@ -357,13 +355,13 @@ static ftp_ctrl_t *arpa_open(HWND content, int *greet)
 
 /* ------------------------------------------------------------------ */
 /* The RFC 765 MAIL inline send sequence. Open posture, no USER/PASS.  */
-/* One control connection per Send. Server replies surface verbatim    */
+/* One control connection per submit. Server replies surface verbatim  */
 /* via the reply-loop helper.                                          */
 /*                                                                     */
 /*   TCP connect, expect 220 greeting (first-digit 2).                 */
 /*   MAIL <recipient>, expect any preliminary 152 then 354.            */
 /*   Body bytes, then CRLF dot CRLF strict terminator.                 */
-/*   Final 250 (or any 2xx) on success; otherwise Send fails.          */
+/*   Final 250 on success; otherwise the submit failed.                */
 /*   Best-effort QUIT (reply not read), close.                         */
 /* ------------------------------------------------------------------ */
 
@@ -409,7 +407,7 @@ static BOOL arpa_send_mail(HWND content,
     /* Scan clean for the first lone-period line. A line is a maximal
      * byte run delimited by CRLF or the buffer start or end; the
      * lone-period line content is exactly one 0x2E with nothing else.
-     * Per blueprint 3.4, this scan applies to both submit triggers. */
+     * Per blueprint 3.4, the FIRST such line wins, a pasted one too. */
     {
         size_t scan_i = 0;
         period_off = clean_len;
@@ -432,9 +430,8 @@ static BOOL arpa_send_mail(HWND content,
     }
 
     if (has_period) {
-        /* Trigger B path, or Send-button path with a lone-period in
-         * the body. Send the prefix up to the period line as the
-         * mail text (CRLF-framed by construction, since each line
+        /* The submit (Trigger B). Send the prefix up to the period
+         * line as the mail text (CRLF-framed, since each line
          * start in the scan is at offset 0 or just past a CRLF),
          * then exactly ".\r\n" as the terminator. Empty-body case
          * (period at offset 0) sends only ".\r\n". Nothing after
@@ -444,8 +441,11 @@ static BOOL arpa_send_mail(HWND content,
         }
         if (ftpc_send_mail_text(c, ".\r\n", 3) < 0) goto cleanup;
     } else {
-        /* No-period path: preserve the existing behavior byte for
-         * byte. Send the sanitized body if non-empty, then the
+        /* No period line: since 2026-12-06 reached only if the
+         * sanitizer took the typed one away (a pasted, unfinished ANSI
+         * escape running into it). The mail still has to end, so the
+         * client terminator is appended as before: the sanitized
+         * body if non-empty, then the
          * crlf_ended choice of ".\r\n" or "\r\n.\r\n". */
         if (clean_len > 0) {
             if (ftpc_send_mail_text(c, clean, (int)clean_len) < 0) goto cleanup;
@@ -458,20 +458,25 @@ static BOOL arpa_send_mail(HWND content,
         if (ftpc_send_mail_text(c, term, term_len) < 0) goto cleanup;
     }
 
-    /* Final reply: 250 or another 2xx for success. On a 2xx the
-     * post-submit lock per blueprint 4.3 engages: Send is disabled
-     * via the counter helper (whose gate is connected && !locked),
-     * the Message edit becomes read-only, and the byte counter
-     * naturally freezes because the read-only edit emits no further
-     * EN_CHANGE. On a non-2xx no lock is applied; the literal reply
-     * stays in the status surface and the box remains editable. */
+    /* Final reply: 250, the only completion RFC 765 gives MAIL. On it
+     * the post-submit lock per blueprint 4.3 engages: the Message edit
+     * becomes read-only, and the byte counter naturally freezes because
+     * the read-only edit emits no further EN_CHANGE. The status keeps
+     * the server's line verbatim and adds how to go on. On any other
+     * reply no lock is applied; the literal reply stays in the status
+     * surface and the box remains editable. */
     code = ftpc_reply_final(c, line, sizeof(line));
     if (code < 0) goto cleanup;
-    if (arpa_class(code) == 2) {
+    if (code == 250) {
+        char st[1100];
         ok = TRUE;
         g_a_locked = TRUE;
         SendMessageA(g_a_body_edit, EM_SETREADONLY, (WPARAM)TRUE, 0);
         arpa_update_byte_counter();
+        line[strcspn(line, "\r\n")] = '\0';
+        _snprintf(st, sizeof(st), "%s  (Locked - press Clear)", line);
+        st[sizeof(st) - 1] = '\0';
+        arpa_status(content, st);
     }
 
 cleanup:
@@ -486,24 +491,20 @@ cleanup:
 }
 
 /* ------------------------------------------------------------------ */
-/* Send button click handler. The server returns the authentic 550    */
+/* The submit, called by the lone-period Enter (BodyEditSub), nothing */
+/* else. The server returns the authentic 550                         */
 /* for an empty or malformed recipient and 552 for an over-cap body.  */
 /* No local pre-emption: the user reads the server's literal line.    */
 /* ------------------------------------------------------------------ */
 
-static void arpa_on_send(HWND content)
+static void arpa_submit(HWND content)
 {
     char    recipient[256];
     char   *body;
     int     body_len;
 
-    /* Unified submit guard per blueprint 2.2: every submit path
-     * (Send button, Trigger B, and the Ctrl+Enter accelerator)
-     * passes through this function, so a single early return here
-     * is sufficient to honor the post-submit lock and the
-     * connected precondition. Defense in depth: the Send button
-     * is also greyed via the counter helper, and Trigger B
-     * already checks the same flags before calling. */
+    /* Submit guard per blueprint 2.2: the post-submit lock and the
+     * connected precondition. BodyEditSub checks the same flags. */
     if (!g_a_connected || g_a_locked) return;
 
     GetWindowTextA(g_a_to_edit, recipient, sizeof(recipient));
@@ -516,10 +517,9 @@ static void arpa_on_send(HWND content)
     else
         body[0] = '\0';
 
-    /* No automatic field clearing after Send. Both To: and Message
-     * persist; user clears them via Clear or backspace. This allows
-     * the user to re-send the same message (e.g., to confirm delivery
-     * on the server side) without retyping. */
+    /* No automatic field clearing: both To: and Message persist. After
+     * a 250 the message stays, locked, until Clear; after a failure it
+     * can be corrected, and Enter on the period line tries again. */
     arpa_send_mail(content, recipient, body, (size_t)body_len);
 
     free(body);
@@ -615,7 +615,7 @@ reset:
 /* ------------------------------------------------------------------ */
 /* Clear button. State-aware per the 2026-05-18 authority blueprint:  */
 /* locked-state acts as Reset (clears the lock, removes read-only,    */
-/* clears Message, refreshes counter to re-enable Send, status to     */
+/* clears Message, refreshes counter, status to                       */
 /* Ready); composable-state clears Message and refreshes the counter. */
 /* Both paths leave To unchanged and focus the Message edit.          */
 /* ------------------------------------------------------------------ */
@@ -629,9 +629,8 @@ static void arpa_on_clear(HWND content)
         g_a_locked = FALSE;
         SendMessageA(g_a_body_edit, EM_SETREADONLY, (WPARAM)FALSE, 0);
     }
-    /* Composable cleanup: clear Message, refresh the counter (which
-     * re-enables Send because locked is now FALSE), status to Ready,
-     * focus the Message edit. To is left unchanged per blueprint. */
+    /* Composable cleanup: clear Message, refresh the counter, status to
+     * Ready, focus the Message edit. To is left unchanged per blueprint. */
     SetWindowTextA(g_a_body_edit, "");
     arpa_update_byte_counter();
     arpa_status(content, "Ready");
@@ -640,9 +639,9 @@ static void arpa_on_clear(HWND content)
 
 /* ------------------------------------------------------------------ */
 /* Subclass: To edit (Enter forwards focus to body) and Body edit.    */
-/* Body edit handles: plain Enter on a lone-period line, which fires  */
-/* Trigger B per blueprint 4.1 and submits via the Send path; and    */
-/* the pre-existing Ctrl+Enter Send accelerator.                     */
+/* Body edit handles: plain Enter on a lone-period line, which is the */
+/* submit (Trigger B, blueprint 4.1). Ctrl+Enter sent too until       */
+/* 2026-12-06; it has no meaning of its own now.                      */
 /* ------------------------------------------------------------------ */
 
 static LRESULT CALLBACK ToEditSub(HWND h, UINT m, WPARAM w, LPARAM l)
@@ -663,44 +662,52 @@ static LRESULT CALLBACK ToEditSub(HWND h, UINT m, WPARAM w, LPARAM l)
     return CallWindowProcA(g_orig_to_proc, h, m, w, l);
 }
 
+/* TRUE when the caret stands right after a period that is a whole line:
+ * the text itself is read, not the edit's display lines, because this edit
+ * wraps and a long line can wrap so that its last display line is ".". */
+static BOOL arpa_at_lone_period(HWND h)
+{
+    DWORD s = 0, e = 0;
+    int   len = GetWindowTextLengthA(h);
+    char *t;
+    BOOL  yes;
+    SendMessageA(h, EM_GETSEL, (WPARAM)&s, (LPARAM)&e);
+    if (s != e || s < 1 || (int)s > len) return FALSE;
+    t = (char *)malloc((size_t)len + 1);
+    if (!t) return FALSE;
+    t[0] = '\0';
+    len = GetWindowTextA(h, t, len + 1);
+    yes = (int)s <= len && t[s - 1] == '.' &&
+          (s == 1 || t[s - 2] == '\n') &&
+          ((int)s == len || t[s] == '\r');
+    free(t);
+    return yes;
+}
+
 static LRESULT CALLBACK BodyEditSub(HWND h, UINT m, WPARAM w, LPARAM l)
 {
+    static BOOL eat_cr = FALSE;   /* the submitting Enter's WM_CHAR is still to come */
     /* R1.2: the empty body while not connected carries the watermark */
     if (m == WM_PAINT && !g_a_connected && GetWindowTextLengthA(h) == 0)
         return w31_paint_with_watermark(h, g_orig_body_proc, w, l);     /* clipped, 2026-11-27 */
     /* Trigger B per blueprint 4.1: a plain Enter (no Ctrl) that
-     * completes a logical line whose entire content is exactly one
-     * period byte (0x2E) and nothing else, including no spaces or
-     * tabs, fires the same submit path the Send button uses.
-     * Precondition per blueprint 4.1 and 4.3: connected and not
-     * locked. Disjoint from the existing Ctrl+Enter branch below. */
-    if (m == WM_KEYDOWN && w == VK_RETURN &&
-        !(GetKeyState(VK_CONTROL) & 0x8000) &&
-        g_a_connected && !g_a_locked) {
-        DWORD sel_start = 0;
-        int   line_idx, char_idx, line_len;
-        SendMessageA(h, EM_GETSEL, (WPARAM)&sel_start, 0);
-        line_idx = (int)SendMessageA(h, EM_LINEFROMCHAR, (WPARAM)sel_start, 0);
-        char_idx = (int)SendMessageA(h, EM_LINEINDEX,    (WPARAM)line_idx,  0);
-        line_len = (int)SendMessageA(h, EM_LINELENGTH,   (WPARAM)char_idx,  0);
-        if (line_len == 1) {
-            char lbuf[8];
-            int  copied;
-            *(WORD *)lbuf = sizeof(lbuf);
-            copied = (int)SendMessageA(h, EM_GETLINE,
-                                       (WPARAM)line_idx, (LPARAM)lbuf);
-            if (copied == 1 && lbuf[0] == '.') {
-                arpa_on_send(GetParent(h));
-                return 0;
-            }
+     * completes a line whose entire content is exactly one period byte
+     * (0x2E) and nothing else, including no spaces or tabs, submits.
+     * Precondition per blueprint 4.1 and 4.3: connected and not locked.
+     * Any other line: the edit's own newline. */
+    if (m == WM_KEYDOWN) {
+        eat_cr = FALSE;
+        if (w == VK_RETURN && !(GetKeyState(VK_CONTROL) & 0x8000) &&
+            g_a_connected && !g_a_locked && arpa_at_lone_period(h)) {
+            /* The edit inserts its newline on the WM_CHAR that follows,
+             * so that one is dropped too (after a failed submit the box
+             * is still editable). A held key submits once. */
+            eat_cr = TRUE;
+            if (!(l & (1 << 30))) arpa_submit(GetParent(h));
+            return 0;
         }
-        /* Not a lone-period line: fall through to default newline. */
     }
-    /* Multi-line: Enter inserts newline (default). Ctrl+Enter sends. */
-    if (m == WM_KEYDOWN && w == VK_RETURN && (GetKeyState(VK_CONTROL) & 0x8000)) {
-        arpa_on_send(GetParent(h));
-        return 0;
-    }
+    if (m == WM_CHAR && w == '\r' && eat_cr) { eat_cr = FALSE; return 0; }
     return CallWindowProcA(g_orig_body_proc, h, m, w, l);
 }
 
@@ -712,14 +719,13 @@ void arpamail_module_resize(HWND content, int w, int h)
 {
     const int margin     = 16;
     const int row_h      = 26;
-    const int btn_w      = 100;
-    const int connect_w  = 85;
-    const int btn_h      = 30;
-    int y, body_h, count_y, btn_y;
+    const int foot_h     = 22;
+    const int count_w    = 260;
+    int y, body_h, foot_y;
 
     if (!g_a_server_edit) return;
 
-    /* Row 1: Server: + edit + Port: + edit + Connect button (right). */
+    /* Row 1: Server: + edit + Port: + edit + Clear and Connect (right). */
     y = 14;
     MoveWindow(g_a_server_lbl,  margin,             y + 2, 55, 22, TRUE);
     MoveWindow(g_a_server_edit, margin + 60,        y, 280, row_h, TRUE);
@@ -729,7 +735,9 @@ void arpamail_module_resize(HWND content, int w, int h)
      * (Through 2026-11-11 a separate Disconnect sat below Connect.) */
     MoveWindow(g_a_connect_btn, w - margin - W31_TOGGLE_W, y + (row_h - W31_TOGGLE_H) / 2,
                W31_TOGGLE_W, W31_TOGGLE_H, TRUE);
-    (void)connect_w;
+    /* 2026-12-06: Clear beside it, the same size (it was at the bottom). */
+    MoveWindow(g_a_clear_btn, w - margin - 2 * W31_TOGGLE_W - 8, y + (row_h - W31_TOGGLE_H) / 2,
+               W31_TOGGLE_W, W31_TOGGLE_H, TRUE);
 
     /* Row 2: Protocol label (left-aligned). Rows 2 on moved up 32 px
      * on 2026-11-11, when the Disconnect that stood below Connect was
@@ -748,19 +756,16 @@ void arpamail_module_resize(HWND content, int w, int h)
 
     /* Body edit fills the middle. */
     y = 136;
-    btn_y   = h - margin - btn_h;
-    count_y = btn_y + (btn_h - 22) / 2;
-    body_h  = btn_y - 16 - y;
+    foot_y  = h - margin - foot_h;
+    body_h  = foot_y - 12 - y;
     if (body_h < 80) body_h = 80;
     MoveWindow(g_a_body_edit, margin, y, w - 2 * margin, body_h, TRUE);
 
-    /* Bottom row: counter (left), Clear + Send (right). */
-    MoveWindow(g_a_count_lbl,
-               margin, count_y, w - margin - 2 * (btn_w + 8) - margin, 22, TRUE);
-    MoveWindow(g_a_clear_btn,
-               w - margin - 2 * btn_w - 8, btn_y, btn_w, btn_h, TRUE);
-    MoveWindow(g_a_send_btn,
-               w - margin - btn_w, btn_y, btn_w, btn_h, TRUE);
+    /* Bottom row: counter (left), how to send (right, where Clear and
+     * Send were until 2026-12-06). */
+    MoveWindow(g_a_count_lbl, margin, foot_y, count_w, foot_h, TRUE);
+    MoveWindow(g_a_hint_lbl, margin + count_w, foot_y,
+               w - 2 * margin - count_w, foot_h, TRUE);
 }
 
 /* ------------------------------------------------------------------ */
@@ -785,7 +790,7 @@ void arpamail_module_activate(HWND content)
         ShowWindow(g_a_body_lbl,        SW_SHOW);
         ShowWindow(g_a_body_edit,       SW_SHOW);
         ShowWindow(g_a_count_lbl,       SW_SHOW);
-        ShowWindow(g_a_send_btn,        SW_SHOW);
+        ShowWindow(g_a_hint_lbl,        SW_SHOW);
         ShowWindow(g_a_clear_btn,       SW_SHOW);
         /* Focus the field that's enabled in the current session state. */
         SetFocus(g_a_connected ? g_a_to_edit : g_a_server_edit);
@@ -815,6 +820,11 @@ void arpamail_module_activate(HWND content)
         hInst, NULL);
     /* Port field accepts up to 4 digits per editorial direction. */
     SendMessageA(g_a_port_edit, EM_SETLIMITTEXT, (WPARAM)4, 0);
+    /* Clear before Connect: the tab order follows the row. */
+    g_a_clear_btn = CreateWindowA("BUTTON", "Clear",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        0, 0, W31_TOGGLE_W, W31_TOGGLE_H, content, (HMENU)(INT_PTR)IDC_ARPA_CLEAR_BTN,
+        hInst, NULL);
     g_a_connect_btn = CreateWindowA("BUTTON", "Connect",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
         0, 0, W31_TOGGLE_W, W31_TOGGLE_H, content, (HMENU)(INT_PTR)IDC_ARPA_CONNECT_BTN,
@@ -854,18 +864,14 @@ void arpamail_module_activate(HWND content)
      * the parent; the shared helper watches there. */
     w31_connect_click_disabled_pane(g_a_body_edit, g_a_connect_btn);
 
-    /* Bottom row: counter + Send + Clear. */
+    /* Bottom row: counter + how to send. */
     g_a_count_lbl = CreateWindowA("STATIC", "",
         WS_CHILD | WS_VISIBLE | SS_LEFT, 0, 0, 200, 22,
         content, NULL, hInst, NULL);
-    g_a_send_btn = CreateWindowA("BUTTON", "Send",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-        0, 0, 100, 30, content, (HMENU)(INT_PTR)IDC_ARPA_SEND_BTN,
-        hInst, NULL);
-    g_a_clear_btn = CreateWindowA("BUTTON", "Clear",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-        0, 0, 100, 30, content, (HMENU)(INT_PTR)IDC_ARPA_CLEAR_BTN,
-        hInst, NULL);
+    g_a_hint_lbl = CreateWindowA("STATIC",
+        "To send: type a period ( . ) alone on a line and press Enter.",
+        WS_CHILD | WS_VISIBLE | SS_RIGHT, 0, 0, 400, 22,
+        content, NULL, hInst, NULL);
 
     /* Fonts. */
     if (g_hFontUI) {
@@ -880,7 +886,7 @@ void arpamail_module_activate(HWND content)
         SendMessageA(g_a_to_edit,         WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
         SendMessageA(g_a_body_lbl,        WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
         SendMessageA(g_a_count_lbl,       WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
-        SendMessageA(g_a_send_btn,        WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
+        SendMessageA(g_a_hint_lbl,        WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
         SendMessageA(g_a_clear_btn,       WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
     }
     if (g_hFontOutput)
@@ -895,7 +901,7 @@ void arpamail_module_activate(HWND content)
     if (g_w31_font_term)
         SendMessageA(g_a_to_edit, WM_SETFONT, (WPARAM)g_w31_font_term, TRUE);
 
-    /* Subclass To: edit (Enter -> body) and body edit (Ctrl+Enter -> Send). */
+    /* Subclass To: edit (Enter -> body) and body edit (period line -> submit). */
     g_orig_to_proc   = (WNDPROC)SetWindowLongPtrA(
         g_a_to_edit, GWLP_WNDPROC, (LONG_PTR)ToEditSub);
     g_orig_body_proc = (WNDPROC)SetWindowLongPtrA(
@@ -907,7 +913,7 @@ void arpamail_module_activate(HWND content)
     g_a_controls_created = TRUE;
 
     /* Initial UI state: pre-connect. Only Server/Port/Connect are
-     * reachable; To/Body/Clear/Send/Disconnect are grayed until the
+     * reachable; To/Body/Clear/Disconnect are grayed until the
      * user successfully connects. */
     arpa_set_connected_state(FALSE);
     SetFocus(g_a_server_edit);
@@ -929,7 +935,7 @@ void arpamail_module_deactivate(HWND content)
     ShowWindow(g_a_body_lbl,        SW_HIDE);
     ShowWindow(g_a_body_edit,       SW_HIDE);
     ShowWindow(g_a_count_lbl,       SW_HIDE);
-    ShowWindow(g_a_send_btn,        SW_HIDE);
+    ShowWindow(g_a_hint_lbl,        SW_HIDE);
     ShowWindow(g_a_clear_btn,       SW_HIDE);
 }
 
@@ -944,9 +950,6 @@ BOOL arpamail_module_on_command(HWND content, WPARAM wParam, LPARAM lParam)
     (void)lParam;
 
     switch (id) {
-    case IDC_ARPA_SEND_BTN:
-        if (notif == BN_CLICKED) { arpa_on_send(content); return TRUE; }
-        break;
     case IDC_ARPA_CLEAR_BTN:
         if (notif == BN_CLICKED) { arpa_on_clear(content); return TRUE; }
         break;

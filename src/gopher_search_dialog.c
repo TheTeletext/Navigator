@@ -63,6 +63,11 @@ static const char *g_gsd_in_initial  = NULL;
 /* Navigator 2.0: the suite_sites table the Sites list shows, or -1 for a
  * prompt without one (the search box, and every caller before 2.0). */
 static int         g_gsd_sites_tab   = -1;
+/* Navigator 2.1 (the Gemini tab's 10/11 prompts): a masked field, and the
+ * answer read as Unicode and returned in UTF-8. Both off for every older
+ * caller, whose behaviour is unchanged. */
+static BOOL        g_gsd_password    = FALSE;
+static BOOL        g_gsd_utf8        = FALSE;
 static BOOL        g_gsd_filling     = FALSE;
 
 /* ---------- DLGTEMPLATE assembly helpers ---------- */
@@ -301,6 +306,8 @@ static INT_PTR CALLBACK gsd_dialog_proc(HWND h, UINT m, WPARAM w, LPARAM l)
             suite_sites_fill_combo(GetDlgItem(h, IDC_GSD_SITES), g_gsd_sites_tab);
             SendDlgItemMessageA(h, IDC_GSD_SITES, CB_SETCURSEL, (WPARAM)-1, 0);
         }
+        if (g_gsd_password)
+            SendDlgItemMessageW(h, IDC_GSD_EDIT, EM_SETPASSWORDCHAR, (WPARAM)L'*', 0);
         if (g_gsd_in_initial && g_gsd_in_initial[0]) {
             SetDlgItemTextA(h, IDC_GSD_EDIT, g_gsd_in_initial);
             SendDlgItemMessageA(h, IDC_GSD_EDIT, EM_SETSEL, 0, -1);
@@ -335,6 +342,12 @@ static INT_PTR CALLBACK gsd_dialog_proc(HWND h, UINT m, WPARAM w, LPARAM l)
             char buf[2048];
             UINT n;
             buf[0] = '\0';
+            if (g_gsd_utf8) {
+                wchar_t wb[1024];
+                n = GetDlgItemTextW(h, IDC_GSD_EDIT, wb, 1024);
+                if (n) n = (UINT)WideCharToMultiByte(CP_UTF8, 0, wb, -1, buf, (int)sizeof buf, NULL, NULL);
+                if (n) n = (UINT)strlen(buf);
+            } else
             n = GetDlgItemTextA(h, IDC_GSD_EDIT, buf, (int)sizeof(buf));
             if (n == 0) {
                 /* Empty input == cancel; close with 0. */
@@ -368,8 +381,12 @@ int gopher_search_dialog_show(HWND parent_top_level,
                               const char *item_selector,
                               char **out_query)
 {
-    return gopher_prompt_dialog_show(parent_top_level, NULL, item_display,
-                                     item_selector, NULL, NULL, out_query);
+    int rc;
+    g_gsd_utf8 = TRUE;         /* the words go out in UTF-8 (2026-12-07) */
+    rc = gopher_prompt_dialog_show(parent_top_level, NULL, item_display,
+                                   item_selector, NULL, NULL, out_query);
+    g_gsd_utf8 = FALSE;
+    return rc;
 }
 
 int gopher_prompt_dialog_show(HWND parent_top_level,
@@ -396,7 +413,10 @@ int gopher_prompt_dialog_show(HWND parent_top_level,
     g_gsd_in_initial  = initial_text;
 
     dt = build_template(&total, &items);
-    rc = DialogBoxIndirectParamA(
+    /* W (2026-12-07): its field is then a Unicode one, so a word can be typed
+     * in any script. Made by the A call, the field took Greek keys as bytes
+     * of another code page. */
+    rc = DialogBoxIndirectParamW(
         (HINSTANCE)GetModuleHandleA(NULL),
         dt,
         parent_top_level,
@@ -435,5 +455,27 @@ int gopher_prompt_dialog_show_sites(HWND parent_top_level,
     rc = gopher_prompt_dialog_show(parent_top_level, caption, item_display,
                                    NULL, context_line, initial_text, out_query);
     g_gsd_sites_tab = -1;
+    return rc;
+}
+
+int gopher_prompt_dialog_show_ex(HWND parent_top_level,
+                                 const char *caption,
+                                 const char *item_display,
+                                 const char *context_line,
+                                 const char *initial_text,
+                                 int sites_tab,
+                                 int password,
+                                 int utf8,
+                                 char **out_query)
+{
+    int rc;
+    g_gsd_sites_tab = sites_tab;
+    g_gsd_password = password ? TRUE : FALSE;
+    g_gsd_utf8 = utf8 ? TRUE : FALSE;
+    rc = gopher_prompt_dialog_show(parent_top_level, caption, item_display,
+                                   NULL, context_line, initial_text, out_query);
+    g_gsd_sites_tab = -1;
+    g_gsd_password = FALSE;
+    g_gsd_utf8 = FALSE;
     return rc;
 }

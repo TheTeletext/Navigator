@@ -66,8 +66,13 @@
 #include <shellapi.h>    /* ShellExecuteW for the file-association handoff */
 #include "suite_w31.h"   /* the Windows 3.1 scrollbar (scroll calls redirected) */
 #include "gopher_module.h" /* gopher:// links open in the Gopher tab */
+#include "dict_module.h"   /* dict:// links open in the Dictionary (2026-12-06) */
 #include "suite_clipboard.h" /* the shared Copy / Select All context menu */
 #include "suite_infodlg.h"   /* forms (2026-11-25): refusal and resend boxes */
+#include <commdlg.h>         /* "Save link as..." (2026-12-06) */
+#include "suite_config.h"    /* 2026-12-06: [Document] MaxBytes */
+#include "doc_kind.h"        /* 2026-12-06: .pdf / .djvu links (B1) */
+#include "docview_module.h"  /* 2026-12-06: ... open in the Document module */
 
 /* GDI+ flat C entry points. The vendor's <gdiplus.h> is C++-only
  * (uses namespace Gdiplus + a class wrapper), so we declare the four
@@ -409,6 +414,7 @@ void web_sel_copy_to_clipboard(WebRenderView *view, HWND hwnd);
 /* Utilities.                                                          */
 /* ------------------------------------------------------------------ */
 
+static void web_save_link(HWND content, const char *href);   /* "Save link as..." */
 static char *str_dup(const char *s)
 {
     size_t n;
@@ -7212,14 +7218,22 @@ static LRESULT CALLBACK WebViewProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l)
          * the shared one since 2026-11-13 (suite_clipboard.c). */
         POINT pt;
         int   cmd;
+        const char *at;
+        char *href;
         pt.x = (int)(short)LOWORD(l);
         pt.y = (int)(short)HIWORD(l);
+        /* a copy: the page may be replaced while the menu is open */
+        at   = web_hit_test_link(&g_b_view, pt.x, pt.y);
+        href = at ? str_dup(at) : NULL;
         ClientToScreen(hwnd, &pt);
-        cmd = suite_clipboard_context_menu(hwnd, pt.x, pt.y,
-                                           g_b_view.sel_active != 0,
-                                           g_b_view.sel_map_n > 0);
+        cmd = suite_clipboard_link_menu(hwnd, pt.x, pt.y,
+                                        g_b_view.sel_active != 0,
+                                        g_b_view.sel_map_n > 0,
+                                        href != NULL);
         if (cmd == SUITE_CTX_COPY) web_sel_copy_to_clipboard(&g_b_view, hwnd);
         else if (cmd == SUITE_CTX_SELECT_ALL) web_sel_select_all(&g_b_view, hwnd);
+        else if (cmd == SUITE_CTX_SAVE_LINK && href) web_save_link(GetParent(hwnd), href);
+        free(href);
         return 0;
     }
     }
@@ -7390,7 +7404,25 @@ typedef struct WebFetchCtx {
      * last image has finished, and only then come "Document: Done" and the
      * end of the throbber. Side fetches never take this path. */
     volatile LONG doc_ready;
-    int           committed;
+    /* Document viewer B1 (2026-12-06, docs/2026-12-06_Document_Viewer_B1.md):
+     * a link to a .pdf / .djvu document. doc_kind (doc_kind.h) is set by
+     * web_navigate_ex from the address; the worker then fetches the raw
+     * bytes through a capped, cancellable stream (web_doc_stream) into
+     * doc_buf, and the completion hands them to the Document module when
+     * their own first bytes say they are one. doc_referer is the page the
+     * link was on. doc_why says why a load ended early (WEB_DOC_*). */
+    int            doc_kind;
+    char           doc_referer[1024];
+    unsigned char *doc_buf;
+    size_t         doc_len, doc_cap;
+    size_t         doc_max;            /* the cap, from [Document] MaxBytes */
+    int            doc_why;
+    int            doc_status;         /* the request's last after-filter status */
+    /* "Save link as..." (2026-12-06): the file the link's bytes go to. Set:
+     * the worker fetches them as it fetches a document (the branch above,
+     * any file type) and the completion writes them, byte for byte. */
+    wchar_t        save_path[MAX_PATH];
+    int            committed;
     char          commit_msg[400];   /* a Flash message from the commit, shown at the end */
     struct WebImgSlot *imgs;
     size_t        imgs_n, imgs_cap, imgs_applied;
@@ -7422,6 +7454,7 @@ static char         g_b_pending_nav[1024] = "";
 static int          g_b_pending_push = 1;      /* push_history for it */
 static int          g_b_pending_target = -1;   /* Back/Forward's slot */
 static char        *g_b_pending_post = NULL;   /* forms: its POST body, or NULL */
+static wchar_t      g_b_pending_save[MAX_PATH] = L"";   /* "Save link as...": its file, or "" */
 
 /* Phase 6: URL discriminator. Test the resolved URL (post-
  * HTSimplify) for a ".cdf" suffix, ignoring query/fragment. */
@@ -7789,6 +7822,126 @@ static HTAssocList *web_form_assoc(const char *body)
     return fd;
 }
 
+/* ------------------------------------------------------------------ */
+/* Document viewer B1 (2026-12-06): the document fetch's target stream. */
+/* ------------------------------------------------------------------ */
+/* docs/2026-12-06_Document_Viewer_B1.md. A .pdf / .djvu link's bytes come
+ * through libwww's own plain-http client (WWW_SOURCE, as .cdf files and
+ * images do), NOT http_fetch (HTTPS-only by design) and NOT the WinHTTP
+ * of rwb_download_to_temp. The target stream is a copy of HTSChunk's
+ * (libwww/HTSChunk.c) with three changes:
+ *   (a) a byte cap that holds: [Document] MaxBytes, 32 MB by default.
+ *       (HTStreamToChunk inverts its own: "me->max_size = (!max_size) ?
+ *       max_size : HT_MAXSIZE", HTSChunk.c:122, so a caller's cap is
+ *       replaced by 64 KB and 0 means none.)
+ *   (b) Stop really stops this transfer: put_block returns HT_ERROR once
+ *       ctx->cancelled is set, and libwww abandons the load. (For pages,
+ *       Stop only discards the result; the worker runs to completion.)
+ *   (c) the buffer is NOT sized from the server's Content-Length (stock
+ *       HTSC_putBlock calls HTChunk_ensure(chunk, cl) on the first block,
+ *       so a lying Content-Length forces a huge allocation); a
+ *       Content-Length over the cap is refused before any body is kept.
+ * The buffer is plain malloc/realloc, so running out of memory is a
+ * clean refusal, not libwww's out-of-memory exit. The stream is
+ * HT_CALLOC'd and freed by libwww through _free / abort (HTRequest_delete
+ * frees a dangling one, HTReqMan.c), never by the worker. */
+
+#define WEB_DOC_OK          0
+#define WEB_DOC_TOO_BIG     1
+#define WEB_DOC_NOMEM       2
+#define WEB_DOC_STOPPED     3
+#define WEB_DOC_MAX_DEFAULT ((size_t)32 * 1024 * 1024)
+
+typedef struct WebDocStream {
+    const HTStreamClass *isa;           /* first, as libwww reads it */
+    HTRequest           *request;
+    WebFetchCtx         *ctx;
+    int                  cl_checked;
+} WebDocStream;
+
+static int web_doc_put_block(HTStream *me, const char *b, int l)
+{
+    WebDocStream *s = (WebDocStream *)me;
+    WebFetchCtx  *c = s->ctx;
+    size_t need;
+    if (InterlockedCompareExchange(&c->cancelled, 0, 0)) {
+        c->doc_why = WEB_DOC_STOPPED;
+        return HT_ERROR;
+    }
+    if (c->doc_why != WEB_DOC_OK) return HT_ERROR;
+    if (!s->cl_checked) {
+        long cl = HTAnchor_length(HTRequest_anchor(s->request));
+        s->cl_checked = 1;
+        if (cl > 0 && (size_t)cl > c->doc_max) {      /* refused up front */
+            c->doc_why = WEB_DOC_TOO_BIG;
+            return HT_ERROR;
+        }
+    }
+    if (l <= 0) return HT_OK;
+    need = c->doc_len + (size_t)l;
+    if (need > c->doc_max) {
+        c->doc_why = WEB_DOC_TOO_BIG;
+        return HT_ERROR;
+    }
+    if (need > c->doc_cap) {                          /* grow by doubling, never past the cap */
+        size_t cap = c->doc_cap ? c->doc_cap : 65536;
+        unsigned char *nb;
+        while (cap < need) cap *= 2;
+        if (cap > c->doc_max) cap = c->doc_max;
+        nb = (unsigned char *)realloc(c->doc_buf, cap);
+        if (!nb) {
+            c->doc_why = WEB_DOC_NOMEM;
+            return HT_ERROR;
+        }
+        c->doc_buf = nb;
+        c->doc_cap = cap;
+    }
+    memcpy(c->doc_buf + c->doc_len, b, (size_t)l);
+    c->doc_len = need;
+    return HT_OK;
+}
+
+static int web_doc_put_character(HTStream *me, char ch) { return web_doc_put_block(me, &ch, 1); }
+static int web_doc_put_string(HTStream *me, const char *str) { return web_doc_put_block(me, str, (int)strlen(str)); }
+static int web_doc_flush(HTStream *me) { (void)me; return HT_OK; }
+static int web_doc_free(HTStream *me) { HT_FREE(me); return HT_OK; }
+static int web_doc_abort(HTStream *me, HTList *e) { (void)e; HT_FREE(me); return HT_ERROR; }
+
+static const HTStreamClass WebDocStreamClass = {
+    "WebDocStream",
+    web_doc_flush,
+    web_doc_free,
+    web_doc_abort,
+    web_doc_put_character,
+    web_doc_put_string,
+    web_doc_put_block
+};
+
+/* The document request's own AFTER filter: it runs before the global ones
+ * (HTNet.c HTNet_executeAfterAll), so it always sees the status: 200 for
+ * a load, negative for an error (-404 ...). On a redirect it sees the 3xx,
+ * then the redirected load's status overwrites it. */
+PRIVATE int web_doc_after(HTRequest *request, HTResponse *response,
+                          void *param, int status)
+{
+    WebFetchCtx *c = (WebFetchCtx *)param;
+    (void)request; (void)response;
+    if (c) c->doc_status = status;
+    return HT_OK;
+}
+
+/* [Document] MaxBytes in NAVIGATR.INI, else 32 MB. */
+static size_t web_doc_max_bytes(void)
+{
+    wchar_t v[32];
+    long long n;
+    suite_config_get_w(L"Document", L"MaxBytes", L"", v, 32);
+    n = v[0] ? _wtoi64(v) : 0;
+    if (n <= 0) return WEB_DOC_MAX_DEFAULT;
+    if (n > (long long)1024 * 1024 * 1024) n = (long long)1024 * 1024 * 1024;
+    return (size_t)n;
+}
+
 static DWORD WINAPI web_fetch_worker(LPVOID arg)
 {
     WebFetchCtx *ctx     = (WebFetchCtx *)arg;
@@ -7846,6 +7999,74 @@ static DWORD WINAPI web_fetch_worker(LPVOID arg)
             ctx->outcome = 2;
             _snprintf(ctx->status_msg, sizeof(ctx->status_msg),
                       "Could not load Active Channel from %s.", ctx->url);
+        }
+        goto done;
+    }
+
+    if (ctx->doc_kind || ctx->save_path[0]) {
+        /* Document viewer B1: the raw bytes of a .pdf / .djvu link, through
+         * the capped, cancellable WebDocStream above. Same WWW_SOURCE pattern
+         * as the .cdf branch; the page the link was on goes as Referer, as
+         * images send it. The progress poll reports it ("Reading document:
+         * N of M bytes"). */
+        HTParentAnchor *start = web_start_anchor(abs_url);
+        WebDocStream   *ds = (WebDocStream *)HT_CALLOC(1, sizeof *ds);
+        if (!ds) {
+            ctx->outcome = 1;
+            _snprintf(ctx->status_msg, sizeof(ctx->status_msg), "Out of memory.");
+            goto done;
+        }
+        ds->isa     = &WebDocStreamClass;
+        ds->request = request;
+        ds->ctx     = ctx;
+        ctx->doc_max    = web_doc_max_bytes();
+        ctx->doc_why    = WEB_DOC_OK;
+        ctx->doc_status = 0;
+        HTRequest_setOutputFormat(request, WWW_SOURCE);
+        HTRequest_addConnection(request, "close", "");
+        if (ctx->doc_referer[0]) {
+            HTAnchor *pa = HTAnchor_findAddress(ctx->doc_referer);
+            if (pa) HTRequest_setParent(request, HTAnchor_parent(pa));
+        }
+        HTRequest_addAfter(request, web_doc_after, NULL, ctx, HT_ALL, HT_FILTER_LAST, NO);
+        ctx->page_req   = request;
+        ctx->prog_total = -1;
+        g_web_prog_ctx  = ctx;
+        ok = HTLoadToStream(abs_url, (HTStream *)ds, request);
+        if (ok) HTEventList_loop(request);
+        g_web_prog_ctx  = NULL;
+        web_redirect_target(request, start, ctx->final_url, sizeof ctx->final_url);
+
+        if (InterlockedCompareExchange(&ctx->cancelled, 0, 0) || ctx->doc_why == WEB_DOC_STOPPED) {
+            ctx->outcome = 2;
+            _snprintf(ctx->status_msg, sizeof(ctx->status_msg), "Stopped.");
+        } else if (ctx->doc_why == WEB_DOC_TOO_BIG) {
+            ctx->outcome = 2;
+            _snprintf(ctx->status_msg, sizeof(ctx->status_msg),
+                      ctx->save_path[0] ? "This file is larger than %lu MB; it was not saved."
+                                        : "This document is larger than %lu MB; it was not opened.",
+                      (unsigned long)(ctx->doc_max / (1024 * 1024)));
+        } else if (ctx->doc_why == WEB_DOC_NOMEM) {
+            ctx->outcome = 2;
+            _snprintf(ctx->status_msg, sizeof(ctx->status_msg),
+                      ctx->save_path[0] ? "There is not enough memory to save this file."
+                                        : "There is not enough memory to open this document.");
+        } else if (!ok || ctx->doc_status < 0 || ctx->doc_len == 0) {
+            ctx->outcome = 2;
+            if (ctx->save_path[0] && ctx->doc_status <= -400 && ctx->doc_status > -600)
+                _snprintf(ctx->status_msg, sizeof(ctx->status_msg) - 1,
+                          "Could not download %s (the server answered %d).", ctx->url, -ctx->doc_status);
+            else
+            _snprintf(ctx->status_msg, sizeof(ctx->status_msg) - 1,
+                      ctx->save_path[0] ? "Could not download %s." : "Could not load %s.", ctx->url);
+        } else {
+            ctx->outcome = 0;
+            _snprintf(ctx->status_msg, sizeof(ctx->status_msg), "Document: Done");
+        }
+        if (ctx->outcome != 0) {        /* nothing half-read is kept */
+            free(ctx->doc_buf);
+            ctx->doc_buf = NULL;
+            ctx->doc_len = ctx->doc_cap = 0;
         }
         goto done;
     }
@@ -7988,9 +8209,13 @@ done:
 /* Start the navigation that waited for the fetch that just ended (a click
  * during a load, or any Retro Web navigation during a desktop item's side
  * fetch). */
+static void web_fetch_start(HWND content, const char *url, int push_history,
+                            const char *post_body, const wchar_t *save);
+
 static void web_start_pending(void)
 {
     char next[1024];
+    wchar_t save[MAX_PATH];
     int push, target;
     char *post;
     WebFetchCtx *before;
@@ -8003,11 +8228,148 @@ static void web_start_pending(void)
     g_b_pending_nav[0] = 0;
     g_b_pending_push = 1;
     g_b_pending_target = -1;
+    wcscpy(save, g_b_pending_save);
+    g_b_pending_save[0] = 0;
     before = g_b_fetch;
-    web_navigate_ex(g_b_content, next, push, post);
+    web_fetch_start(g_b_content, next, push, post, save);
     free(post);
     if (target >= 0 && g_b_fetch && g_b_fetch != before)
         g_b_fetch->target_pos = target;
+}
+
+/* ------------------------------------------------------------------ */
+/* "Save link as..." (2026-12-06,                                      */
+/* docs/2026-12-06_Navigator_Fonts_Gemini_SaveLink_and_Gleam.md).      */
+/* ------------------------------------------------------------------ */
+
+static void web_save_error(HWND content, const char *why)
+{
+    w31_info_t inf;
+    web_status(content, why);
+    memset(&inf, 0, sizeof inf);
+    inf.caption = "Save Link As";
+    inf.body    = why;
+    w31_info_dialog(GetAncestor(content, GA_ROOT), &inf);
+}
+
+/* The link's bytes have come (or not): write them exactly as they came.
+ * They go to a new file beside the chosen one, which replaces it only when
+ * it is whole, so a full disk never costs the reader an older copy. */
+static char g_b_save_err[1400];       /* shown once the toolbar is back (the timer proc's end) */
+
+static void web_save_finish(WebFetchCtx *ctx)
+{
+    wchar_t tmp[MAX_PATH + 16];
+    HANDLE  f;
+    size_t  at = 0;
+    BOOL    ok;
+    char    m[MAX_PATH * 3 + 64], p[MAX_PATH * 3];
+    SetWindowTextA(g_b_url_edit, g_b_current_url);
+    if (ctx->outcome != 0 || !ctx->doc_buf) {
+        web_status(ctx->content, ctx->status_msg);
+        snprintf(g_b_save_err, sizeof g_b_save_err, "%s", ctx->status_msg);
+        return;
+    }
+    _snwprintf(tmp, MAX_PATH + 15, L"%s.part", ctx->save_path);
+    tmp[MAX_PATH + 15] = 0;
+    f = CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok = f != INVALID_HANDLE_VALUE;
+    while (ok && at < ctx->doc_len) {
+        size_t left = ctx->doc_len - at;
+        DWORD  n = left > 1024 * 1024 ? 1024 * 1024 : (DWORD)left, put = 0;
+        ok = WriteFile(f, ctx->doc_buf + at, n, &put, NULL) && put == n;
+        at += n;
+    }
+    if (f != INVALID_HANDLE_VALUE) {
+        if (!CloseHandle(f)) ok = FALSE;
+        if (ok) ok = MoveFileExW(tmp, ctx->save_path, MOVEFILE_REPLACE_EXISTING);
+        if (!ok) DeleteFileW(tmp);
+    }
+    if (!WideCharToMultiByte(CP_ACP, 0, ctx->save_path, -1, p, sizeof p, NULL, NULL)) strcpy(p, "the file");
+    _snprintf(m, sizeof m - 1, ok ? "Saved %s (%lu bytes)" : "The file could not be written: %s", p, (unsigned long)ctx->doc_len);
+    m[sizeof m - 1] = 0;
+    web_status(ctx->content, m);
+    if (!ok) snprintf(g_b_save_err, sizeof g_b_save_err, "%s", m);
+}
+
+/* The file name in an address: its last path segment, %XX decoded (UTF-8,
+ * else Latin-1), what Windows does not allow in a name replaced by "_". */
+static void web_save_name(const char *url, wchar_t *out, int cap)
+{
+    const char *s = strstr(url, "://"), *e, *q;
+    char seg[260];
+    int  n = 0, i;
+    s = s ? s + 3 : url;
+    e = s + strcspn(s, "?#");
+    q = e;
+    while (q > s && q[-1] != '/') q--;
+    if (q > s)                                  /* else the address has no path */
+        while (q < e && n < 200) {
+            int v;
+            if (*q == '%' && e - q > 2 && isxdigit((unsigned char)q[1]) && isxdigit((unsigned char)q[2])
+                && sscanf(q + 1, "%2x", (unsigned *)&v) == 1) { seg[n++] = (char)v; q += 3; }
+            else seg[n++] = *q++;
+        }
+    seg[n] = 0;
+    if (!n || !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, seg, -1, out, cap))
+        if (!n || !MultiByteToWideChar(28591, 0, seg, -1, out, cap)) out[0] = 0;
+    for (i = 0; out[i]; i++)
+        if (out[i] < 32 || wcschr(L"<>:\"/\\|?*", out[i])) out[i] = L'_';
+    while (i > 0 && (out[i - 1] == L'.' || out[i - 1] == L' ')) out[--i] = 0;
+    if (!out[0]) wcscpy(out, L"index.html");
+}
+
+/* Right-click, "Save link as...": ask where, then fetch. href as the page
+ * gives it. Only http: the Web tab has no https, and gopher:// and ftp://
+ * links have their own tabs, with their own Save. */
+static void web_save_link(HWND content, const char *href)
+{
+    OPENFILENAMEW ofn;
+    wchar_t path[MAX_PATH], dir[MAX_PATH], ext[16], filter[80], *dot;
+    char    url[1024], *abs;
+    abs = HTParse(href, g_b_current_url, PARSE_ALL);
+    if (!abs) { web_status(content, "Out of memory."); return; }
+    HTSimplify(&abs);
+    _snprintf(url, sizeof url - 1, "%s", abs);
+    url[sizeof url - 1] = 0;
+    HT_FREE(abs);
+    url[strcspn(url, "#")] = 0;
+    if (_strnicmp(url, "http://", 7) != 0) {
+        char m[1200];
+        _snprintf(m, sizeof m - 1, _strnicmp(url, "https://", 8) == 0
+                  ? "Secure (https://) links cannot be saved: %s" : "Only http:// links can be saved here: %s", url);
+        m[sizeof m - 1] = 0;
+        web_save_error(content, m);
+        return;
+    }
+    web_save_name(url, path, MAX_PATH);
+    ext[0] = 0;
+    dot = wcsrchr(path, L'.');
+    if (dot && dot != path && wcslen(dot + 1) > 0 && wcslen(dot + 1) < 12) wcscpy(ext, dot + 1);
+    memset(filter, 0, sizeof filter);           /* "X Files (*.x)" 0 "*.x" 0 "All Files (*.*)" 0 "*.*" 0 0 */
+    {
+        wchar_t *w = filter;
+        if (ext[0]) {
+            wchar_t up[16];
+            wcscpy(up, ext); CharUpperW(up);
+            w += _snwprintf(w, 34, L"%s Files (*.%s)", up, ext) + 1;
+            w += _snwprintf(w, 16, L"*.%s", ext) + 1;
+        }
+        w += _snwprintf(w, 17, L"All Files (*.*)") + 1;
+        wcscpy(w, L"*.*");
+    }
+    memset(&ofn, 0, sizeof ofn);
+    ofn.lStructSize = sizeof ofn;
+    ofn.hwndOwner   = GetAncestor(content, GA_ROOT);
+    ofn.lpstrFilter = filter;
+    ofn.lpstrFile   = path;
+    ofn.nMaxFile    = MAX_PATH;
+    ofn.lpstrTitle  = L"Save Link As";
+    ofn.lpstrDefExt = ext[0] ? ext : NULL;
+    ofn.lpstrInitialDir = suite_config_downloads_dir_w(dir, MAX_PATH);
+    ofn.Flags       = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
+    if (!W31_UNHOOKED(GetSaveFileNameW(&ofn))) return;          /* Cancel: nothing is fetched */
+    web_fetch_start(content, url, 0, NULL, path);
 }
 
 /* Put a fetched page on screen: the document swap, URL, scroll and
@@ -8207,6 +8569,36 @@ static void CALLBACK web_fetch_timer_proc(HWND hwnd, UINT msg,
             cdf_doc_free(ctx->cdf_doc);
             ctx->cdf_doc = NULL;
         }
+    } else if (ctx->save_path[0]) {
+        web_save_finish(ctx);         /* the page and its URL bar stay as they were */
+    } else if (ctx->doc_kind) {
+        /* Document viewer B1: the page and its URL bar stay as they were
+         * (like the gopher:// and ftp:// handoffs); no history entry. The
+         * bytes' own first bytes decide, not the address or Content-Type. */
+        SetWindowTextA(g_b_url_edit, g_b_current_url);
+        if (ctx->outcome == 0 && ctx->doc_buf) {
+            int got = doc_kind_from_bytes(ctx->doc_buf, ctx->doc_len);
+            if (got == DOC_NONE) {
+                char m[200];
+                _snprintf(m, sizeof m, "That address did not send a %s document.",
+                          doc_kind_name(ctx->doc_kind));
+                m[sizeof m - 1] = 0;
+                web_status(ctx->content, m);
+            } else {
+                unsigned char *b = ctx->doc_buf;
+                size_t         n = ctx->doc_len;
+                char           from[1024];
+                _snprintf(from, sizeof from, "%s", ctx->final_url[0] ? ctx->final_url : ctx->url);
+                from[sizeof from - 1] = 0;
+                ctx->doc_buf = NULL;              /* handed over, not re-fetched */
+                ctx->doc_len = ctx->doc_cap = 0;
+                web_status(ctx->content, ctx->status_msg);
+                suite_set_active_module(SUITE_ID_DOCUMENT);
+                docview_open(got, b, n, from);
+            }
+        } else {
+            web_status(ctx->content, ctx->status_msg);
+        }
     } else if (ctx->is_cdf) {
         /* Phase 6a CDF branch: the modeless Active Channel dialog
          * has been retired. The discriminator, raw-bytes worker
@@ -8261,11 +8653,18 @@ static void CALLBACK web_fetch_timer_proc(HWND hwnd, UINT msg,
     if (ctx->doc) webdoc_free(ctx->doc);
     if (ctx->cdf_doc) cdf_doc_free(ctx->cdf_doc);
     if (ctx->cdf_model) cdf_model_free(ctx->cdf_model);
+    free(ctx->doc_buf);         /* a document not handed over (B1) */
     web_imgq_free(ctx);
     free(ctx->post_body);       /* forms (2026-11-25) */
     free(ctx);
 
     web_start_pending();
+    if (g_b_save_err[0] && g_b_content) {          /* "Save link as..." failed */
+        char why[sizeof g_b_save_err];
+        memcpy(why, g_b_save_err, sizeof why);
+        g_b_save_err[0] = 0;
+        web_save_error(g_b_content, why);
+    }
 }
 
 /* The fetch whose page request the progress callback reports; set by the
@@ -8303,10 +8702,12 @@ static void web_progress_tick(WebFetchCtx *c)
     if (total > 0) {
         int pct = (int)((long long)body * 100 / total);
         if (pct > 100) pct = 100;
-        _snprintf(m, sizeof m, "Reading document: %ld of %ld bytes", (long)body, (long)total);
+        _snprintf(m, sizeof m, c->save_path[0] ? "Saving the link: %ld of %ld bytes"
+                                               : "Reading document: %ld of %ld bytes", (long)body, (long)total);
         suite_set_progress(SUITE_ID_BTN_WEB, pct);
     } else {
-        _snprintf(m, sizeof m, "Reading document: %ld bytes", (long)body);
+        _snprintf(m, sizeof m, c->save_path[0] ? "Saving the link: %ld bytes"
+                                               : "Reading document: %ld bytes", (long)body);
     }
     m[sizeof m - 1] = '\0';
     web_status(c->content, m);
@@ -8523,9 +8924,29 @@ int web_fetch_raw_bytes_sync(const char *url,
 static void web_navigate_ex(HWND content, const char *url, int push_history,
                             const char *post_body)
 {
+    web_fetch_start(content, url, push_history, post_body, NULL);
+}
+
+/* save (2026-12-06, "Save link as..."): not NULL or "" = do not go there,
+ * download the address (absolute) to this file. */
+static void web_fetch_start(HWND content, const char *url, int push_history,
+                            const char *post_body, const wchar_t *save)
+{
     WebFetchCtx *ctx;
     HANDLE       thr;
 
+    if (g_b_fetch && save && save[0]) {
+        /* one fetch at a time: wait for this one, and do not stop the
+         * page the reader is still looking at */
+        snprintf(g_b_pending_nav, sizeof g_b_pending_nav, "%s", url);
+        wcscpy(g_b_pending_save, save);
+        g_b_pending_push = 0;
+        g_b_pending_target = -1;
+        free(g_b_pending_post);
+        g_b_pending_post = NULL;
+        if (!g_b_fetch->is_side) web_status(content, "The link will be saved when the page has finished loading.");
+        return;
+    }
     if (g_b_fetch) {
         /* Navigator 1.8: a desktop item's short side fetch holds the
          * single-flight slot: queue this and start it the moment that
@@ -8536,6 +8957,7 @@ static void web_navigate_ex(HWND content, const char *url, int push_history,
             g_b_pending_target = -1;
             free(g_b_pending_post);
             g_b_pending_post = post_body ? str_dup(post_body) : NULL;
+            g_b_pending_save[0] = 0;  /* it replaces a save that waits */
         } else if (g_b_fetch->committed && url && url[0]) {
             /* Progressive rendering, Phase A: a link clicked on the page
              * while its images are still loading. Stop the page (it stays
@@ -8548,6 +8970,7 @@ static void web_navigate_ex(HWND content, const char *url, int push_history,
             g_b_pending_target = -1;
             free(g_b_pending_post);
             g_b_pending_post = post_body ? str_dup(post_body) : NULL;
+            g_b_pending_save[0] = 0;  /* it replaces a save that waits */
             web_status(content, "Stopping the current page...");
         }
         return;
@@ -8603,6 +9026,12 @@ static void web_navigate_ex(HWND content, const char *url, int push_history,
         }
     }
 
+    if (save && save[0]) {            /* only its bytes: none of the handoffs below */
+        wcsncpy(ctx->save_path, save, MAX_PATH - 1);
+        _snprintf(ctx->doc_referer, sizeof ctx->doc_referer - 1, "%s", g_b_current_url);
+        goto start;
+    }
+
     /* gopher:// opens in the Gopher tab (2026-11-11, operator): a link
      * on a web page, or an address typed here. The Web tab used to fetch
      * the menu itself through libwww and render it as a page. Nothing
@@ -8618,6 +9047,18 @@ static void web_navigate_ex(HWND content, const char *url, int push_history,
         free(ctx);
         suite_set_active_module(SUITE_ID_BTN_GOPHER);
         gopher_module_open_url(gurl);
+        return;
+    }
+
+    /* dict:// opens in the Dictionary (2026-12-06), as gopher:// opens in
+     * Gopher; the page and its URL bar stay as they were. */
+    if (_strnicmp(ctx->url, "dict://", 7) == 0) {
+        char durl[sizeof(ctx->url)];
+        strncpy(durl, ctx->url, sizeof(durl) - 1);
+        durl[sizeof(durl) - 1] = '\0';
+        SetWindowTextA(g_b_url_edit, g_b_current_url);   /* keep page URL */
+        free(ctx);
+        dict_module_open_url(durl);
         return;
     }
 
@@ -8706,9 +9147,37 @@ static void web_navigate_ex(HWND content, const char *url, int push_history,
         }
     }
 
+    /* Document viewer B1 (2026-12-06, docs/2026-12-06_Document_Viewer_B1.md):
+     * a link to a .pdf or .djvu / .djv document, on any host, is fetched as
+     * raw bytes (the worker's doc_kind branch) and opened in the Document
+     * module, instead of going to the page pipeline (where it ends "Could
+     * not load"). The address only routes; the bytes decide at completion.
+     * https documents are not fetched: the Retro Web's libwww has no https
+     * (docs/2026-11-24_NAVIGATOR_RETROWEB_HTTPS_DISCOVERY.md), and the
+     * HTTPS-only http_fetch is never used for this. A form's POST is never
+     * a document fetch. */
+    if (!post_body) {
+        int kind = doc_kind_from_url(ctx->url);
+        if (kind != DOC_NONE && doc_url_is_https(ctx->url)) {
+            char m[300];
+            /* WORDING PLACEHOLDER for the operator's editorial pass */
+            _snprintf(m, sizeof m, "https documents aren't supported yet: %s", ctx->url);
+            m[sizeof m - 1] = 0;
+            web_status(content, m);
+            SetWindowTextA(g_b_url_edit, g_b_current_url);   /* keep page URL */
+            free(ctx);
+            return;
+        }
+        ctx->doc_kind = kind;
+        if (kind != DOC_NONE) {
+            _snprintf(ctx->doc_referer, sizeof ctx->doc_referer - 1, "%s", g_b_current_url);
+            ctx->doc_referer[sizeof ctx->doc_referer - 1] = 0;
+        }
+    }
+
     /* Phase 6: discriminate CDF from HTML on the normalized URL.
      * The worker and the commit handler branch on this flag. */
-    ctx->is_cdf = web_url_is_cdf(ctx->url);
+    ctx->is_cdf = !ctx->doc_kind && web_url_is_cdf(ctx->url);
 #if NAV_FLASH
     /* Only with a player installed; without one a .swf address is
      * fetched exactly as before Flash. */
@@ -8726,6 +9195,7 @@ static void web_navigate_ex(HWND content, const char *url, int push_history,
 #endif
     }
 
+start:
     g_b_fetch = ctx;
     web_toolbar_set_busy(1);          /* a user navigation: the throbber runs */
 
@@ -8965,6 +9435,7 @@ void web_navigate_from_cdf(const char *href)
         g_b_pending_target = -1;
         free(g_b_pending_post);        /* forms: a Channel click is a GET */
         g_b_pending_post = NULL;
+        g_b_pending_save[0] = 0;
         snprintf(g_b_pending_nav, sizeof g_b_pending_nav, "%s", href);
         web_status(g_b_content, "Stopping the current page...");
         return;

@@ -165,6 +165,47 @@ static const suite_site_t g_news[] = {
     { "GRC",                 "news://news.grc.com/", NULL }
 };
 
+/* Navigator 2.1 (docs/2026-11-30_NAVIGATOR_21_WAIS_TAB.md): the WAIS tab's
+ * Sources, the WAIS-era word for a site list. One database each, in the
+ * operator's order; Wikipedia first, the tab's default. */
+static const suite_site_t g_wais[] = {
+    { "Wikipedia",           "wais://wais.teletext.ca:210/wikipedia", NULL },
+    { "CIA World Factbook",  "wais://wais.teletext.ca:210/factbook", NULL },
+    { "World News",          "wais://wais.teletext.ca:210/news", NULL },
+    { "The Teletext",        "wais://wais.teletext.ca:210/teletext", NULL }   /* as the Gopher, News and IRC lists (operator, 2026-11-30) */
+};
+
+/* Navigator 2.1 (2026-11-30, docs/2026-11-30_NAVIGATOR_21_GEMINI_SECURE_PHASE2.md,
+ * publisher's P-8): the Gemini tab's Sites. The Teletext's capsule first,
+ * the default; then the Collaborative Directory of Geminispace, which
+ * answered 20 on the wire on 2026-11-30 (one connection). A pick only fills
+ * the address; it never connects by itself. */
+static const suite_site_t g_gemini[] = {
+    { "The Teletext",        "gemini://gemini.teletext.ca/", NULL },
+    { "Collaborative Directory of Geminispace", "gemini://cdg.thegonz.net/", NULL }
+};
+
+/* Navigator 2.1 (operator, 2026-12-07): the Dictionary tab's Sites, by the
+ * operator's names and in the operator's order. A pick only fills Server and
+ * Port. gnu.org.ua runs GNU Dico, the others dictd. dict.lojban.org is not
+ * here: on 2026-12-07 it closed every connection without a greeting. */
+static const suite_site_t g_dict[] = {
+    { "The Teletext", "dict://dict.teletext.ca/", NULL },
+    { "DICT Development Group", "dict://dict.org/", NULL },
+    { "GNU Dico", "dict://gnu.org.ua/", NULL },
+    { "Russian & Slavic dictionaries", "dict://dict.mova.org/", NULL },
+    { "Dictionary Taiwan", "dict://dict.tw/", NULL },
+    { "Trit Networks", "dict://dict.trit.net/", NULL },
+    { "CatFlap", "dict://dict.catflap.org/", NULL }
+};
+
+/* Navigator 2.1 (operator, 2026-12-07): the Dictionary tab's Sites in
+ * Webster mode. The one Webster server known to be in service; another is
+ * one more line here, once it has answered on the wire. */
+static const suite_site_t g_webster[] = {
+    { "The Teletext", "webster://webster.teletext.ca/", NULL }
+};
+
 #define COUNT_OF(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
 const suite_site_t *suite_sites_table(int tab, int *count)
@@ -179,6 +220,10 @@ const suite_site_t *suite_sites_table(int tab, int *count)
     case SITES_TAB_FTP:     t = g_ftp;     n = COUNT_OF(g_ftp);     break;
     case SITES_TAB_IRC:     t = g_irc;     n = COUNT_OF(g_irc);     break;
     case SITES_TAB_NEWS:    t = g_news;    n = COUNT_OF(g_news);    break;
+    case SITES_TAB_WAIS:    t = g_wais;    n = COUNT_OF(g_wais);    break;
+    case SITES_TAB_GEMINI:  t = g_gemini;  n = COUNT_OF(g_gemini);  break;
+    case SITES_TAB_DICT:    t = g_dict;    n = COUNT_OF(g_dict);    break;
+    case SITES_TAB_WEBSTER: t = g_webster; n = COUNT_OF(g_webster); break;
     default: break;
     }
     if (count) *count = n;
@@ -241,6 +286,10 @@ int suite_sites_default_port(int scheme)
     case SITES_SCHEME_IRCS:   return 6697;
     case SITES_SCHEME_NEWS:   return 119;
     case SITES_SCHEME_SNEWS:  return 563;
+    case SITES_SCHEME_WAIS:   return 210;
+    case SITES_SCHEME_GEMINI: return 1965;
+    case SITES_SCHEME_DICT:   return 2628;
+    case SITES_SCHEME_WEBSTER: return 2627;
     default: return 0;
     }
 }
@@ -260,7 +309,9 @@ static int scheme_of(const char *s, size_t n)
         { "http",   SITES_SCHEME_HTTP },   { "ftp",    SITES_SCHEME_FTP },
         { "irc",    SITES_SCHEME_IRC },    { "ircs",   SITES_SCHEME_IRCS },
         { "news",   SITES_SCHEME_NEWS },   { "nntp",   SITES_SCHEME_NEWS },
-        { "snews",  SITES_SCHEME_SNEWS },  { "nntps",  SITES_SCHEME_SNEWS }
+        { "snews",  SITES_SCHEME_SNEWS },  { "nntps",  SITES_SCHEME_SNEWS },
+        { "wais",   SITES_SCHEME_WAIS },   { "gemini", SITES_SCHEME_GEMINI },
+        { "dict",   SITES_SCHEME_DICT },   { "webster", SITES_SCHEME_WEBSTER }
     };
     int i;
     for (i = 0; i < COUNT_OF(k); i++)
@@ -363,6 +414,17 @@ int suite_sites_parse(const char *text, suite_site_addr_t *out)
         if (k >= sizeof a.channel) return SITES_BAD;
         memcpy(a.channel, c, k);
         a.channel[k] = '\0';
+    }
+
+    /* The WAIS database (Navigator 2.1): the first path segment. */
+    if (a.scheme == SITES_SCHEME_WAIS) {
+        const char *c = a.path;
+        size_t k = 0;
+        if (*c == '/') c++;
+        while (c[k] && c[k] != '/' && c[k] != '?' && c[k] != '#') k++;
+        if (k >= sizeof a.database) return SITES_BAD;
+        memcpy(a.database, c, k);
+        a.database[k] = '\0';
     }
 
     *out = a;

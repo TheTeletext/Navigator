@@ -366,6 +366,71 @@ def icon_arpanet():
     return ic
 
 
+def icon_gemini():                                # 2026-12-01: the Gemini tab (2.1)
+    # Candidate 6 of docs/2026-12-01_NAVIGATOR_21_GEMINI_ICON_VARIANTS.md,
+    # "Night sky, Castor + Pollux", the publisher's pick (2026-12-01): a
+    # round coin with the house's BLACK rim, a 1 px gold ring #FFCC00, a
+    # dark-lavender disc #463C92, the Gemini twins sign in white with a
+    # black outline and a lavender #8A7BE0 shade bottom/right, and the two
+    # stars of Gemini (Castor and Pollux) as gold twinkles above and below.
+    # Everything outside the coin stays BG (#C0C0C0), which w31_draw_icon
+    # and the desktop's TransparentBlt leave out. The three colours take
+    # palette slots this icon never uses (navy, purple, olive): still a
+    # 16-colour bitmap. Replaces the lavender coin of refshots/ref66
+    # (b89607dd), whose dark-lavender rim sank into the navy desktop.
+    import math
+    ic = Icon()
+    pal = list(PAL)
+    pal[NAV] = (0x46, 0x3C, 0x92)                # dark lavender: the disc
+    pal[PUR] = (0x8A, 0x7B, 0xE0)                # lavender: the sign's shade
+    pal[OLI] = (0xFF, 0xCC, 0x00)                # gold: the ring, the stars
+    ic.pal = pal
+    DISC, SHADE, GOLD = NAV, PUR, OLI
+    C, R = 16.0, 15.4                            # pixel centres at x + 0.5
+    # the coin: 1 px black rim, 1 px gold ring, the disc (depth = 4-neighbour
+    # steps to the outside)
+    d = {(x, y) for y in range(32) for x in range(32)
+         if math.hypot(x + 0.5 - C, y + 0.5 - C) <= R}
+    def depth(x, y):
+        k = 0
+        while all((x + a * j, y + b * j) in d for j in range(1, k + 2)
+                  for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+            k += 1
+            if k > 6: break
+        return k
+    for (x, y) in d:
+        k = depth(x, y)
+        ic.px(x, y, K if k < 1 else GOLD if k < 2 else DISC)
+    # the twins: a top bar bowed up (ends 1.8 px lower), a bottom bar bowed
+    # down, two 3 px pillars 3 px either side of the centre
+    x0, x1, ytop, ybot, tb, pw, inset, bow = 7, 24, 8.0, 24.0, 3, 3, 3.0, 1.8
+    cx, hw = (x0 + x1 + 1) / 2.0, (x1 + 1 - x0) / 2.0
+    m = set()
+    for y in range(32):
+        for x in range(32):
+            fx, fy = x + 0.5, y + 0.5
+            if x0 <= x <= x1:
+                u = (fx - cx) / hw
+                t, b = ytop + bow * u * u, ybot - bow * u * u
+                if t <= fy < t + tb or b - tb <= fy < b:
+                    m.add((x, y))
+            for pa in (cx - inset - pw, cx + inset):
+                if pa <= fx < pa + pw and ytop + tb - 0.5 <= fy < ybot - tb + 0.5:
+                    m.add((x, y))
+    for (x, y) in m:                             # white, shaded bottom/right
+        ic.px(x, y, SHADE if ((x + 1, y) not in m or (x, y + 1) not in m) else WHT)
+    for y in range(32):                          # the black outline
+        for x in range(32):
+            if (x, y) not in m and any((x + a, y + b) in m
+                                       for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+                ic.px(x, y, K)
+    for sx, sy in ((15, 5), (16, 26)):           # Castor and Pollux
+        for a, b in ((0, -1), (-1, 0), (1, 0), (0, 1)):
+            ic.px(sx + a, sy + b, GOLD)
+        ic.px(sx, sy, WHT)
+    return ic
+
+
 def icon_wais():
     ic = Icon()
     books = [(2, 20, 25, 23, RED), (4, 24, 27, 27, BLU), (1, 28, 24, 31, GRN)]
@@ -499,6 +564,58 @@ def icon_bbs():                                  # 2026-11-15: the BBS tab (1.7)
     return ic
 
 
+def icon_newspaper():                            # 2026-11-21: the Newspaper (1.8)
+    """A folded broadsheet: a second sheet behind, the masthead, a bold
+    headline, a picture and columns of text. (Not a bulletin board: that is
+    the Newsgroups icon.)"""
+    ic = Icon()
+    ic.box(8, 5, 29, 30, WHT, hi=False)                             # the sheet behind
+    ic.line(9, 29, 28, 29, DG); ic.line(28, 6, 28, 29, DG)
+    ic.box(3, 2, 25, 27, WHT, hi=False)                             # the front page
+    ic.line(4, 26, 24, 26, DG); ic.line(24, 3, 24, 26, DG)          # its shade
+    ic.fill(5, 4, 22, 7, NAV)                                       # masthead
+    ic.line(6, 5, 21, 5, WHT)                                       # its lettering band
+    ic.px(7, 6, WHT); ic.px(10, 6, WHT); ic.px(13, 6, WHT); ic.px(16, 6, WHT); ic.px(19, 6, WHT)
+    ic.line(5, 9, 22, 9, K)                                         # the rule
+    ic.line(5, 11, 22, 11, K); ic.line(5, 12, 18, 12, K)            # the headline
+    ic.fill(5, 14, 12, 21, CYA); ic.frame(5, 14, 12, 21)            # the picture
+    ic.fill(6, 19, 11, 20, GRN); ic.px(7, 18, GRN); ic.px(8, 18, GRN)
+    ic.px(10, 16, YEL)
+    for y in (14, 16, 18, 20):                                      # a column
+        ic.line(14, y, 22, y, DG)
+    for y in (23, 25):                                              # the body
+        ic.line(5, y, 22 - (y % 3), y, DG)
+    return ic
+
+
+def icon_dictionary():                           # 2026-12-06: the Dictionary (2.1)
+    """An open dictionary seen from the front: a red cover, two white pages,
+    a capital A over its entry on the left, thumb-index tabs down the
+    right edge."""
+    ic = Icon()
+    ic.box(1, 6, 30, 28, RED, hi=False)                             # cover
+    ic.line(2, 27, 29, 27, MAR); ic.line(29, 7, 29, 27, MAR)
+    ic.fill(3, 4, 15, 25, WHT); ic.frame(3, 4, 15, 25)              # left page
+    ic.fill(16, 4, 28, 25, WHT); ic.frame(16, 4, 28, 25)            # right page
+    ic.line(14, 5, 14, 24, DG); ic.line(17, 5, 17, 24, BG)          # the gutter's shade
+    ic.line(13, 5, 13, 24, BG)
+    ic.line(4, 25, 14, 25, K); ic.line(17, 25, 27, 25, K)
+    for x, y in ((7, 7), (8, 7), (6, 9), (9, 9), (6, 8), (9, 8),    # a capital A
+                 (5, 10), (6, 10), (9, 10), (10, 10), (5, 11), (6, 11), (7, 11), (8, 11),
+                 (9, 11), (10, 11), (5, 12), (10, 12), (5, 13), (10, 13), (7, 6), (8, 6)):
+        ic.px(x, y, NAV)
+    for y in (16, 18, 20, 22):                                      # its entry
+        ic.line(5, y, 11 - (y == 22) * 3, y, DG)
+    ic.line(19, 7, 23, 7, NAV)                                      # headwords, right
+    ic.line(19, 9, 24, 9, DG); ic.line(19, 11, 22, 11, DG)
+    ic.line(19, 14, 22, 14, NAV)
+    ic.line(19, 16, 24, 16, DG); ic.line(19, 18, 24, 18, DG); ic.line(19, 20, 21, 20, DG)
+    for k, y in enumerate((6, 11, 16, 21)):                         # thumb index
+        ic.fill(26, y, 27, y + 2, (YEL, LIM, CYA, YEL)[k]); ic.line(25, y, 25, y + 2, K)
+        ic.line(25, y + 3, 27, y + 3, K)
+    return ic
+
+
 def icon_gwbasic():
     ic = Icon()
     ic.box(2, 2, 29, 29, K, hi=False)                               # 5.25" floppy
@@ -520,7 +637,8 @@ ICONS = [
     ("videotex", icon_videotex), ("web", icon_web), ("gopher", icon_gopher),
     ("arpanet", icon_arpanet), ("wais", icon_wais), ("archie", icon_archie),
     ("ftp", icon_ftp), ("newsgroups", icon_newsgroups), ("irc", icon_irc), ("cuseeme", icon_cuseeme), ("terminal", icon_terminal),
-    ("gwbasic", icon_gwbasic),
+    ("gwbasic", icon_gwbasic), ("gemini", icon_gemini), ("newspaper", icon_newspaper),
+    ("dictionary", icon_dictionary),
 ]
 
 
@@ -677,6 +795,95 @@ def gt_web():                                    # type h: a wire globe
     return ic
 
 
+def wais_run():                                  # 2026-11-30: the WAIS tab's RUN button
+    # Navigator 2.1 (docs/2026-11-30_NAVIGATOR_21_WAIS_TAB.md s4.6): the
+    # approved concept refshots/ref59, layout A2: ONE magnifier, the globe
+    # seen THROUGH its lens. ORIGINAL 16-colour pixels at the native 32 x 32
+    # icon size, ref59's composition: the lens fills most of the tile, a
+    # double ring (black outside, gold, black inside) round the whole globe,
+    # nothing of the globe outside it; the globe fills the lens: navy, green
+    # land (a large mass upper left, a smaller one lower right), cyan centre
+    # meridian, equator and meridian ellipse; a short brown handle off the
+    # ring's lower right at 45 degrees, outlined in black.
+    # Brown is not in the VGA set: it takes the magenta slot, which this
+    # icon never uses (the Gopher+ badge's precedent, ref52), so the bitmap
+    # stays 4 bpp.
+    ic = Icon()
+    pal = list(PAL)
+    pal[FUC] = (0xA0, 0x52, 0x00)                    # the handle's brown
+    ic.pal = pal
+    BRN = FUC
+    cx = cy = 12.0
+    R_OUT, R_GOLD, R_GLOBE = 12.5, 11.5, 8.6
+
+    def r2(x, y):
+        return (x - cx) ** 2 + (y - cy) ** 2
+
+    # the handle first, so the ring overlaps its root: 3 px wide, 45 degrees
+    for i in range(10):
+        x, y = 20 + i, 20 + i
+        for dx, dy in ((0, 0), (1, 0), (0, 1), (1, 1), (-1, 1), (1, -1)):
+            ic.px(x + dx, y + dy, BRN)
+    for i in range(11):                               # its black outline
+        ic.px(21 + i, 18 + i, K); ic.px(22 + i, 18 + i, K)
+        ic.px(18 + i, 21 + i, K); ic.px(18 + i, 22 + i, K)
+    ic.line(29, 31, 31, 29, K); ic.px(30, 31, K); ic.px(31, 30, K)
+
+    # the lens: black outer ring, gold, black inner ring, then the globe
+    for y in range(32):
+        for x in range(32):
+            d = r2(x, y)
+            if d <= R_OUT ** 2:
+                if d > R_GOLD ** 2:
+                    ic.px(x, y, K)
+                elif d > (R_GLOBE + 1.0) ** 2:
+                    ic.px(x, y, YEL)
+                elif d > R_GLOBE ** 2:
+                    ic.px(x, y, K)
+                else:
+                    ic.px(x, y, NAV)
+    # land, kept inside the globe
+    land = ["...GGGG...",
+            ".GGGGGGGG.",
+            "GGGGGGGGG.",
+            "GGGGGGGGG.",
+            "GGGGGGGG..",
+            ".GGGGGGG..",
+            "..GGGGG...",
+            "...GGGG...",
+            "....GG...."]
+    for r, row in enumerate(land):
+        for c, ch in enumerate(row):
+            if ch == 'G' and r2(3 + c, 4 + r) <= (R_GLOBE - 0.6) ** 2:
+                ic.px(3 + c, 4 + r, GRN)
+    land2 = [".GGGG.",
+             "GGGGGG",
+             "GGGGGG",
+             ".GGGGG",
+             "..GGG.",
+             "...G.."]
+    for r, row in enumerate(land2):
+        for c, ch in enumerate(row):
+            if ch == 'G' and r2(14 + c, 13 + r) <= (R_GLOBE - 0.6) ** 2:
+                ic.px(14 + c, 13 + r, GRN)
+    # cyan: the centre meridian, the equator and the meridian ellipse
+    import math
+    for t in range(720):
+        a = math.radians(t / 2.0)
+        x = int(round(cx + 4.4 * math.cos(a)))
+        y = int(round(cy + 8.2 * math.sin(a)))
+        if r2(x, y) <= R_GLOBE ** 2:
+            ic.px(x, y, CYA)
+    for i in range(32):
+        if r2(12, i) <= R_GLOBE ** 2:
+            ic.px(12, i, CYA)
+        if r2(i, 12) <= R_GLOBE ** 2:
+            ic.px(i, 12, CYA)
+    # a white glint on the gold, upper left
+    ic.px(4, 4, WHT); ic.px(5, 3, WHT); ic.px(3, 5, WHT); ic.px(6, 2, WHT); ic.px(2, 6, WHT)
+    return ic
+
+
 def gt_unknown():                                # anything else: a page with ?
     ic = gt_text()
     ic.fill(4, 5, 11, 13, WHT)
@@ -761,6 +968,7 @@ GT_ICONS = [
     ("gt_link", gt_link), ("gt_web", gt_web),
     ("gp_plus", gp_plus), ("gp_form", gp_form), ("gp_views", gp_views),
     ("gp_langs", gp_langs), ("gp_error", gp_error),
+    ("wais_run", wais_run),                      # 32 x 32 (2026-11-30)
 ]
 
 

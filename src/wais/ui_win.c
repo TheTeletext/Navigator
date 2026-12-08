@@ -646,6 +646,11 @@ long *length;
 
 
   
+/* Navigator, 2026-12-07: titles are UTF-8, and its bytes above 127 are part
+ * of them. isprint() refuses those, so a title that began or ended with a
+ * Greek or phonetic letter lost it. */
+#define title_byte(c) ((unsigned char)(c) >= 0x80 || isprint((unsigned char)(c)))
+
 /* returns a pointer to a string with good stuff */
 char *trim_junk(headline)
 char *headline;
@@ -657,7 +662,7 @@ char *headline;
 
   /* delete leading spaces */
   for(i=0; i < strlen(headline); i++){
-    if(isprint(headline[i])){
+    if(title_byte(headline[i])){
       break;
     }
   }
@@ -671,7 +676,7 @@ char *headline;
   
  
   for(i=strlen(headline) - 1 ; i > 0; i--){
-    if(isprint(headline[i])){
+    if(title_byte(headline[i])){
       break;
     }
     headline[i] = '\0';

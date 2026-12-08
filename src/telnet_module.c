@@ -1,6 +1,6 @@
 /*
  * telnet_module.c - F6 Telnet client. VT220 emulation in a CRT-style
- *                    render area, with a local shell prompt and four
+ *                    render area, with a local shell prompt and six
  *                    macro buttons for The Teletext's services.
  *
  * Part of Teletext Navigator.
@@ -10,24 +10,32 @@
  * See /COPYING for the full license text.
  *
  * Layout (top to bottom):
- *   y=14:  macro-button row (Telnet, Finger News, Finger Weather, QOTD)
- *   y=50:  status line
- *   y=88:  custom-painted terminal render area
+ *   y=14:  macro-button row (Telnet, Finger News, Finger Weather, QOTD,
+ *          Archie, Dictionary)
+ *   then:  custom-painted terminal render area
+ *   below: the HOLD key
  *
  * Mode state machine:
  *   F6_SHELL -> commands typed at "$ " prompt; macro buttons enabled
  *   F6_TELNET_CONNECTING / F6_TELNET_ACTIVE -> Telnet session
  *   F6_FINGER_READING / F6_QOTD_READING -> read-only sessions
+ *   F6_DICT_READING -> a dictionary lookup (the dict command, 2026-12-06)
  *
  * Macro buttons are owner-draw and follow the same gray-with-black-text
  * blueprint deviation as the top-row module switcher.
  *
- * Mouse wheel routing: during F6_TELNET_ACTIVE the wheel is forwarded to
- * the server as VT arrow sequences (3 ESC[A or ESC[B per notch), so the
- * Telnet News article view scrolls server-side. In every other mode the
- * wheel scrolls the local scrollback buffer.
+ * Scrolling (2026-12-07, operator,
+ * docs/2026-12-07_Navigator_Terminal_Throttle_Hold_Scrollbar.md): the scroll
+ * bar, the wheel and Shift+Page Up/Down move through the local scrollback in
+ * every mode, a Telnet session included. Plain Page Up/Down go to the server
+ * in a session and scroll locally otherwise. In a session, a wheel that cannot
+ * move the local view the way it is turned (no history, or at its end) goes to
+ * the server as arrow keys, three a notch: most services clear each page, and
+ * their own pages scroll that way. With the scrollback switched off (Settings >
+ * Terminal) there is no bar, and that is every time.
  */
 
+#include "dict_client.h"     /* the dict command; winsock2.h before windows.h */
 #include "telnet_module.h"
 #include "suite_w31.h"
 #include "vt_term.h"
@@ -35,6 +43,7 @@
 #include "finger_proto.h"
 #include "qotd_proto.h"
 #include "suite_clipboard.h"
+#include "suite_config.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -64,10 +73,13 @@
 #define IDC_TELNET_STATUS        6105
 #define IDC_TELNET_RENDER        6106
 #define IDC_TELNET_BTN_ARCHIE    6107
+#define IDC_TELNET_BTN_DICT      6109   /* 6108 was the Connect toggle */
+#define IDC_TELNET_BTN_HOLD      6110
 
 #define TELNET_RENDER_CLASS  "MGTTelnetTerminalV1"
 
 #define WM_TELNET_NOTIFY        (WM_USER + 31)
+#define WM_TELNET_DICT          (WM_USER + 32)   /* lParam: the finished TermDict */
 /* Posted from telnet_module_activate so the focus lands AFTER the
  * suite's switch_to_module finishes (which would otherwise clobber
  * any synchronous SetFocus we did during activate). */
@@ -76,6 +88,14 @@
 #define ID_TIMER_CURSOR_BLINK     1
 #define ID_TIMER_MACRO_AUTOENTER  2
 #define ID_TIMER_SEL_AUTOSCROLL   3
+#define ID_TIMER_POUR             4
+
+/* The line rate (2026-12-07): received text waits here and a timer puts it on
+ * the screen. The socket is always read at full speed. */
+#define HOLD_W    95
+#define HOLD_H    26
+#define POUR_MS   30
+#define POUR_CAP  (1024 * 1024)    /* beyond it the oldest text goes to the screen at once */
 
 /* Polish 6 (2026-05-22) context-menu IDs. */
 #define ID_CTX_COPY        2001
@@ -93,7 +113,8 @@ typedef enum {
     F6_TELNET_CONNECTING,
     F6_TELNET_ACTIVE,
     F6_FINGER_READING,
-    F6_QOTD_READING
+    F6_QOTD_READING,
+    F6_DICT_READING
 } F6Mode;
 
 /* ---------- module state ---------- */
@@ -104,6 +125,8 @@ static HWND   g_hBtnFingerNews = NULL;
 static HWND   g_hBtnFingerWx   = NULL;
 static HWND   g_hBtnQotd       = NULL;
 static HWND   g_hBtnArchie     = NULL;
+static HWND   g_hBtnDict       = NULL;
+static HWND   g_hBtnHold       = NULL;
 /* No Connect/Disconnect toggle since 2026-11-13 (Navigator 1.6, operator):
  * each shortcut opens its own connection and Connect only repeated the
  * Telnet one. A session now ends from the server's side (its own logout
@@ -125,11 +148,38 @@ static BOOL   g_term_inited      = FALSE;
 
 static F6Mode g_mode             = F6_SHELL;
 static BOOL   g_cursor_visible   = TRUE;
+static BOOL   g_scrollback       = TRUE;   /* Settings > Terminal */
+static BOOL   g_keep_view        = FALSE;  /* term_write leaves a reader who scrolled up in place */
+
+static unsigned char *g_q;                 /* the waiting text: g_q_len bytes from g_q_head */
+static size_t g_q_head, g_q_len, g_q_cap;
+static BOOL   g_to_queue;                  /* term_write adds to it */
+static BOOL   g_hold;                      /* HOLD: nothing leaves the queue; the lamp is lit */
+static enum { END_NONE, END_CLOSED, END_PROMPT } g_q_end;   /* to write once it is empty */
+static BOOL   g_q_drop;                    /* given up: what still arrives is not wanted */
+static int    g_rate;                      /* bytes a second, every mode (operator, 2026-12-07); 0 at once */
+static BOOL   g_pour_on;                   /* the timer runs */
+static double g_pour_credit;
+static LARGE_INTEGER g_pour_at;
 
 /* Active session pointers; exactly one is non-NULL at a time. */
 static TelnetProto *g_active_telnet = NULL;
 static FingerProto *g_active_finger = NULL;
 static QotdProto   *g_active_qotd   = NULL;
+
+/* The dict command's lookup (2026-12-06): a worker drives the session and
+ * posts the whole answer back. One that was given up is freed when its
+ * message arrives. */
+typedef struct TermDict {
+    dict_session *d;
+    HWND          render;
+    char          word[DICT_WORD_MAX];
+    char          db[DICT_NAME_MAX];
+    int           rc;
+    dict_defs     defs;
+} TermDict;
+static TermDict *g_active_dict = NULL;
+#define TERM_DICT_HOST "dict.teletext.ca"
 
 /* Current connection address for the status line. */
 static char   g_active_host[256];
@@ -309,9 +359,150 @@ static void compute_grid_for_client(HWND hwnd, int *out_cols, int *out_rows)
     *out_rows = rows;
 }
 
+/* Put text on the screen. A reader who has scrolled up stays on the lines
+ * being read, also when the oldest rows are leaving the full buffer. */
+static void feed_keep(const unsigned char *b, size_t n)
+{
+    int           off = g_term.scroll_offset;
+    unsigned long was = g_term.appended;
+    vt_term_feed_bytes(&g_term, b, n);
+    if (off > 0) vt_term_scroll_by(&g_term, off + (int)(g_term.appended - was));
+}
+
+/* ---------- the waiting text ---------- */
+
+static void q_feed(size_t n)
+{
+    if (n > g_q_len) n = g_q_len;
+    if (!n) return;
+    feed_keep(g_q + g_q_head, n);
+    g_q_head += n;
+    g_q_len  -= n;
+    if (!g_q_len) g_q_head = 0;
+}
+
+static void q_put(const unsigned char *b, size_t n)
+{
+    if (n > POUR_CAP) { q_feed(g_q_len); feed_keep(b, n); return; }
+    if (g_q_len + n > POUR_CAP) q_feed(g_q_len + n - POUR_CAP);
+    if (g_q_head && g_q_head + g_q_len + n > g_q_cap) {
+        memmove(g_q, g_q + g_q_head, g_q_len);
+        g_q_head = 0;
+    }
+    if (g_q_len + n > g_q_cap) {
+        size_t cap = g_q_cap ? g_q_cap : 16384;
+        unsigned char *p;
+        while (cap < g_q_len + n) cap *= 2;
+        p = (unsigned char *)realloc(g_q, cap);
+        if (!p) { q_feed(g_q_len); feed_keep(b, n); return; }   /* no memory: show it now */
+        g_q = p;
+        g_q_cap = cap;
+    }
+    memcpy(g_q + g_q_head + g_q_len, b, n);
+    g_q_len += n;
+}
+
+static void pour_stop(void)
+{
+    if (g_pour_on && g_hRender) KillTimer(g_hRender, ID_TIMER_POUR);
+    g_pour_on = FALSE;
+}
+
+/* The closing words and the prompt, only after the last of the text. */
+static void pour_end(void)
+{
+    int e = g_q_end;
+    if (e == END_NONE) return;
+    g_q_end  = END_NONE;
+    g_q_drop = FALSE;
+    g_keep_view = TRUE;
+    if (e == END_CLOSED) term_write("\r\nConnection closed.\r\n");
+    enter_shell_mode(TRUE);
+    g_keep_view = FALSE;
+}
+
+/* Text was added, or the end is known, or the rate changed. */
+static void pour(void)
+{
+    if (g_hold) { pour_stop(); terminal_request_repaint(); return; }
+    if (!g_rate) q_feed(g_q_len);
+    if (!g_q_len) {
+        pour_stop();
+        pour_end();
+    } else if (!g_pour_on) {
+        QueryPerformanceCounter(&g_pour_at);
+        g_pour_credit = 0;
+        g_pour_on = SetTimer(g_hRender, ID_TIMER_POUR, POUR_MS, NULL) != 0;
+        if (!g_pour_on) { q_feed(g_q_len); pour_end(); }
+    }
+    terminal_request_repaint();
+}
+
+static void pour_tick(void)
+{
+    LARGE_INTEGER now, f;
+    double sec;
+    size_t n;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&f);
+    sec = (double)(now.QuadPart - g_pour_at.QuadPart) / (double)f.QuadPart;
+    g_pour_at = now;
+    if (sec > 1.0) sec = 1.0;                  /* after a stall, no flood */
+    g_pour_credit += sec * g_rate;
+    n = (size_t)g_pour_credit;
+    if (!n) return;
+    g_pour_credit -= (double)n;
+    q_feed(n);
+    pour();
+}
+
+/* HOLD freezes the screen here, in Navigator. Nothing is sent: Finger has long
+ * closed, and The Teletext's Telnet service counts XOFF as a violation. */
+static void set_hold(BOOL on)
+{
+    if (on == g_hold) return;
+    g_hold = on;
+    w31_button_lamp(g_hBtnHold, on);
+    pour();
+}
+
+/* End: the rest at once. For a one-shot answer that includes what has yet to
+ * arrive; a Telnet session keeps its rate for the next screen. */
+static void pour_skip(void)
+{
+    set_hold(FALSE);
+    vt_term_scroll_to_bottom(&g_term);
+    if (g_mode == F6_TELNET_ACTIVE) q_feed(g_q_len);
+    else                            g_rate = 0;
+    pour();
+}
+
+static void q_clear(void)
+{
+    pour_stop();
+    g_q_head = g_q_len = 0;
+    g_q_end  = END_NONE;
+    g_term.pstate = VTP_NORMAL;                /* the cut can be inside a sequence */
+}
+
+/* Ctrl+C on a one-shot answer: the rest is not shown. While the server
+ * is still sending, the prompt waits for it to close. */
+static void pour_give_up(void)
+{
+    BOOL ended = g_q_end != END_NONE;
+    q_clear();
+    set_hold(FALSE);
+    term_write("^C\r\n");
+    if (ended) enter_shell_mode(TRUE);
+    else       g_q_drop = TRUE;
+    terminal_request_repaint();
+}
+
 static void term_write(const char *s)
 {
     if (!s || !*s) return;
+    if (g_to_queue) { q_put((const unsigned char *)s, strlen(s)); return; }
+    if (g_keep_view) { feed_keep((const unsigned char *)s, strlen(s)); return; }
     vt_term_feed_bytes(&g_term, (const unsigned char *)s, strlen(s));
     /* Dispatch amendment 2026-06-15-2 (item C): pin the visible
      * window to the bottom of the buffer after every local emit so
@@ -326,9 +517,49 @@ static void term_write(const char *s)
     if (g_term_inited) vt_term_scroll_to_bottom(&g_term);
 }
 
+/* The scroll bar over the scrollback, as the IRC tab's. Only a change is
+ * passed on: this runs at every repaint. */
+static void update_vscrollbar(void)
+{
+    static int last_sb = -1, last_rows = -1, last_off = -1;
+    SCROLLINFO si;
+    int sb, rows, off;
+    if (!g_hRender || !g_term_inited) return;
+    if (!g_scrollback) { last_sb = -1; return; }
+    sb   = vt_term_scrollback_count(&g_term);
+    rows = g_term.rows;
+    off  = vt_term_scroll_offset(&g_term);
+    if (sb == last_sb && rows == last_rows && off == last_off) return;
+    last_sb = sb; last_rows = rows; last_off = off;
+    ZeroMemory(&si, sizeof si);
+    si.cbSize = sizeof si;
+    si.fMask  = SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL;
+    si.nMax   = sb + rows - 1;
+    si.nPage  = (UINT)rows;
+    si.nPos   = sb - off;
+    SetScrollInfo(g_hRender, SB_VERT, &si, TRUE);
+}
+
 static void terminal_request_repaint(void)
 {
+    /* for the gate, readable from another process: the bytes waiting, plus 1 */
+    if (g_hRender) SetPropA(g_hRender, "NavTerm.Queue", (HANDLE)(INT_PTR)(g_q_len + 1));
     if (g_hRender) InvalidateRect(g_hRender, NULL, FALSE);
+    update_vscrollbar();
+}
+
+/* Settings > Terminal, read as a command starts. */
+static void apply_settings(void)
+{
+    suite_terminal_cfg c;
+    suite_config_terminal(&c);
+    g_rate = c.throttle ? c.baud / 10 : 0;     /* 8N1: ten bits a character */
+    if ((c.scrollback != 0) != g_scrollback) {
+        g_scrollback = c.scrollback != 0;
+        vt_term_set_scrollback(&g_term, g_scrollback ? TELNET_SCROLLBK : 0);
+        ShowScrollBar(g_hRender, SB_VERT, g_scrollback);
+        terminal_request_repaint();
+    }
 }
 
 static void key_log_push(const char *tok)
@@ -399,6 +630,7 @@ static void enable_macro_buttons(BOOL enable)
     if (g_hBtnFingerWx)   EnableWindow(g_hBtnFingerWx,   enable);
     if (g_hBtnQotd)       EnableWindow(g_hBtnQotd,       enable);
     if (g_hBtnArchie)     EnableWindow(g_hBtnArchie,     enable);
+    if (g_hBtnDict)       EnableWindow(g_hBtnDict,       enable);
 }
 
 static void cancel_macro_timer(void)
@@ -494,7 +726,7 @@ static void emit_boot_banner(void)
     term_write("Teletext Navigator Terminal\r\n");
     term_write("Type 'help' to list available commands,\r\n");
     term_write("or select one of the shortcut buttons above:\r\n");
-    term_write("Telnet, Finger News, Finger Weather, QOTD, or Archie.\r\n");
+    term_write("Telnet, Finger News, Finger Weather, QOTD, Archie, or Dictionary.\r\n");
     term_write("(c) 2026 Dimitri Papadopoulos, The Teletext\r\n");
     term_write("\r\n");
     term_write("$ ");
@@ -659,8 +891,141 @@ static void open_qotd_raw(const char *host, int port)
     terminal_request_repaint();
 }
 
+/* ---------- the dict command ---------- */
+
+static void term_dict_free(TermDict *t)
+{
+    if (!t) return;
+    dict_free(t->d);
+    dict_defs_free(&t->defs);
+    free(t);
+}
+
+/* The general search leaves the Greek dictionaries out (operator,
+ * 2026-12-07): the terminal has 7-bit letters only, and their answers would be
+ * question marks. Asked for by name, they answer. */
+static void term_dict_drop_greek(TermDict *t)
+{
+    int i, kept = 0;
+    for (i = 0; i < t->defs.n; i++) {
+        dict_def e = t->defs.v[i];
+        if (strcmp(e.db, "fd-eng-ell") != 0 && strcmp(e.db, "fd-ell-eng") != 0) {
+            t->defs.v[kept++] = e;
+        } else {
+            free(e.db); free(e.title); free(e.head); free(e.text);
+        }
+    }
+    t->defs.n = kept;
+    if (!kept) t->rc = 552;                    /* no match */
+}
+
+static DWORD WINAPI term_dict_thread(LPVOID arg)
+{
+    TermDict *t = (TermDict *)arg;
+    t->rc = dict_connect(t->d, TERM_DICT_HOST, DICT_DEFAULT_PORT, 15000);
+    if (t->rc == 220) t->rc = dict_define(t->d, t->db, t->word, &t->defs);
+    if (t->rc == 250 && strcmp(t->db, "*") == 0) term_dict_drop_greek(t);
+    if (t->rc >= 0) dict_quit(t->d);
+    if (!PostMessageA(t->render, WM_TELNET_DICT, 0, (LPARAM)t)) term_dict_free(t);
+    return 0;
+}
+
+static void open_dict(const char *word, const char *db)
+{
+    TermDict *t;
+    HANDLE    h;
+    wchar_t   w[DICT_WORD_MAX];
+    char      ready[DICT_WORD_MAX];
+
+    MultiByteToWideChar(CP_ACP, 0, word, -1, w, DICT_WORD_MAX);
+    w[DICT_WORD_MAX - 1] = 0;
+    if (dict_word_prepare(w, ready, sizeof ready) != DICT_WORD_OK) {
+        term_write("dict: that word cannot be looked up\r\n");
+        enter_shell_mode(TRUE);
+        return;
+    }
+    t = (TermDict *)calloc(1, sizeof *t);
+    if (t) t->d = dict_new();
+    if (!t || !t->d) { free(t); term_write("dict: out of memory\r\n"); enter_shell_mode(TRUE); return; }
+    t->render = g_hRender;
+    strcpy(t->word, ready);
+    _snprintf(t->db, sizeof t->db - 1, "%s", db && *db ? db : "*");
+    set_status_line("Reading from " TERM_DICT_HOST ":2628...");
+    h = CreateThread(NULL, 0, term_dict_thread, t, 0, NULL);
+    if (!h) { term_dict_free(t); term_write("dict: out of memory\r\n"); enter_shell_mode(TRUE); return; }
+    CloseHandle(h);
+    g_active_dict = t;
+    g_mode = F6_DICT_READING;
+    enable_macro_buttons(FALSE);
+    terminal_request_repaint();
+}
+
+/* A line of the answer in the terminal's 7-bit letters, broken at a blank
+ * when it is wider than the screen. */
+static void term_dict_line(const char *s, int n)
+{
+    char  a[2048], part[512], *p = a;
+    int   cols = g_term.cols > 20 ? g_term.cols - 1 : 79, ind = 0, first = 1;
+    if (cols > 500) cols = 500;
+    dict_line_ascii(s, n, a, sizeof a);
+    while (a[ind] == ' ') ind++;
+    if (ind > cols / 2) ind = 0;
+    do {
+        int room = first ? cols : cols - ind, len = (int)strlen(p), cut = len;
+        if (len > room) {
+            for (cut = room; cut > (first ? ind : 0) && p[cut] != ' '; cut--) ;
+            if (cut <= (first ? ind : 0)) cut = room;
+        }
+        _snprintf(part, sizeof part, "%*s%.*s\r\n", first ? 0 : ind, "", cut, p);
+        part[sizeof part - 1] = '\0';
+        term_write(part);
+        p += cut;
+        while (*p == ' ') p++;
+        first = 0;
+    } while (*p);
+}
+
+static void on_dict_done(TermDict *t)
+{
+    const char *last = NULL;
+    int i;
+    if (t != g_active_dict) { term_dict_free(t); return; }     /* given up */
+    g_active_dict = NULL;
+    g_to_queue = TRUE;
+    if (t->rc == 250) {
+        for (i = 0; i < t->defs.n; i++) {
+            const char *p = t->defs.v[i].text;
+            if (!last || strcmp(last, t->defs.v[i].db) != 0) {
+                term_write("\r\n-- ");
+                term_dict_line(t->defs.v[i].title, (int)strlen(t->defs.v[i].title));
+                last = t->defs.v[i].db;
+            }
+            term_write("\r\n");
+            while (*p) {
+                const char *e = strchr(p, '\n');
+                int n = e ? (int)(e - p) : (int)strlen(p);
+                if (n || (e && e[1])) term_dict_line(p, n);      /* not the last blank line */
+                p += n + (e != NULL);
+            }
+        }
+        term_write("\r\n");
+    } else if (t->rc == 552) {
+        term_write("No match\r\n");
+    } else {
+        term_write("dict: ");
+        term_write(dict_message(t->rc));
+        term_write("\r\n");
+    }
+    g_to_queue = FALSE;
+    term_dict_free(t);
+    g_q_end = END_PROMPT;
+    pour();
+}
+
 static void close_active_session(BOOL announce)
 {
+    q_clear();
+    if (g_active_dict) { dict_abort(g_active_dict->d); g_active_dict = NULL; }
     if (g_active_telnet) { telnet_proto_close(g_active_telnet); g_active_telnet = NULL; }
     if (g_active_finger) { finger_proto_close(g_active_finger); g_active_finger = NULL; }
     if (g_active_qotd)   { qotd_proto_close  (g_active_qotd);   g_active_qotd   = NULL; }
@@ -718,6 +1083,7 @@ static void shell_dispatch(const char *cmd_in)
         term_write("  telnet <host>[:port]      open a Telnet connection\r\n");
         term_write("  finger <user>@<host>      query a Finger service\r\n");
         term_write("  nc <host> <port>          raw TCP read\r\n");
+        term_write("  dict <word> [dictionary]  look up a word\r\n");
         term_write("  clear                     clear the terminal\r\n");
         term_write("  help                      show this help\r\n");
         term_write("  exit / quit               close active connection\r\n");
@@ -785,6 +1151,33 @@ static void shell_dispatch(const char *cmd_in)
         return;
     }
 
+    if (strcmp(verb, "dict") == 0) {
+        char word[DICT_WORD_MAX];
+        char db[DICT_NAME_MAX];
+        if (*p == '"') {                      /* a phrase */
+            const char *e = strchr(++p, '"');
+            size_t n = e ? (size_t)(e - p) : strlen(p);
+            if (n >= sizeof word) n = sizeof word - 1;
+            memcpy(word, p, n);
+            word[n] = '\0';
+            p = e ? e + 1 : p + strlen(p);
+        } else {
+            copy_token(&p, word, sizeof word);
+        }
+        copy_token(&p, db, sizeof db);
+        if (!word[0]) {
+            term_write("usage: dict <word> [dictionary]\r\n");
+            term_write("       dict \"two words\" [dictionary]\r\n");
+            term_write("Dictionaries: gcide wn foldoc jargon devil fd-eng-fra fd-fra-eng\r\n");
+            term_write("Thesaurus:    moby-thesaurus\r\n");
+            term_write("By name only: fd-eng-ell fd-ell-eng\r\n");
+            term_write("$ ");
+            return;
+        }
+        open_dict(word, db);
+        return;
+    }
+
     {
         char msg[200];
         _snprintf(msg, sizeof(msg), "%s: command not found\r\n", verb);
@@ -795,7 +1188,9 @@ static void shell_dispatch(const char *cmd_in)
 
 /* ---------- macro button helper ---------- */
 
-static void macro_inject(const char *text)
+/* auto_enter: run it after a second. Without it the command waits for the
+ * user to finish the line (the Dictionary button: it needs a word). */
+static void macro_inject(const char *text, BOOL auto_enter)
 {
     int i, len;
 
@@ -823,7 +1218,7 @@ static void macro_inject(const char *text)
      * Dispatch amendment 2026-06-15 (item 3): wait time dropped from
      * 2000 ms to 1000 ms so the shortcut feels less laggy. */
     cancel_macro_timer();
-    if (g_hRender) {
+    if (g_hRender && auto_enter) {
         SetTimer(g_hRender, ID_TIMER_MACRO_AUTOENTER, 1000, NULL);
         g_macro_pending = TRUE;
     }
@@ -833,6 +1228,7 @@ static void macro_inject(const char *text)
 static void shell_commit_enter(void)
 {
     cancel_macro_timer();
+    apply_settings();
     term_write("\r\n");
     {
         char tmp[1024];
@@ -962,7 +1358,7 @@ static void handle_char_shell(int ch)
     }
 }
 
-static void handle_char_telnet(int ch)
+static void telnet_key(int ch)
 {
     /* Local echo only when the server is NOT echoing for us (RFC 857:
      * absent an active DO/WILL ECHO the client is responsible for echo).
@@ -972,6 +1368,9 @@ static void handle_char_telnet(int ch)
      * servers that send WILL ECHO handle their own echo and get none from
      * us, avoiding a double echo. */
     BOOL echo = g_active_telnet && !telnet_proto_server_echo(g_active_telnet);
+
+    vt_term_scroll_to_bottom(&g_term);         /* typing returns from the scrollback */
+    terminal_request_repaint();
 
     if (ch == '\r') {
         /* NVT Enter is CR-LF (RFC 854). The interactive Archie service
@@ -1004,6 +1403,13 @@ static void handle_char_telnet(int ch)
     }
 }
 
+static void handle_char_telnet(int ch)
+{
+    g_to_queue = g_hold || g_q_len;            /* the echo keeps its place after the waiting text */
+    telnet_key(ch);
+    g_to_queue = FALSE;
+}
+
 static void handle_vk_arrow(int vk)
 {
     /* Routing per F6 spec (revised 2026-05-22 polish 2):
@@ -1012,9 +1418,21 @@ static void handle_vk_arrow(int vk)
      *                          reading / QOTD reading they are NO-OPS
      *                          (no local scroll). Local scroll lives on
      *                          Page Up/Down and the mouse wheel.
-     *   Page Up/Down + wheel   forward in F6_TELNET_ACTIVE, otherwise
-     *                          scroll the local VT buffer. */
+     *   Page Up/Down           forward in F6_TELNET_ACTIVE, otherwise
+     *                          scroll the local VT buffer. With Shift, and
+     *                          the wheel: always local (2026-12-07). */
+    if ((vk == VK_PRIOR || vk == VK_NEXT) && (GetKeyState(VK_SHIFT) & 0x8000)) {
+        vt_term_scroll_by(&g_term, vk == VK_PRIOR ? g_term.rows : -g_term.rows);
+        terminal_request_repaint();
+        return;
+    }
+    if (vk == VK_END && g_mode == F6_TELNET_ACTIVE && (g_hold || g_q_len)) {
+        pour_skip();                           /* with nothing waiting, End is the server's */
+        return;
+    }
     if (g_mode == F6_TELNET_ACTIVE) {
+        vt_term_scroll_to_bottom(&g_term);
+        terminal_request_repaint();
         switch (vk) {
         case VK_UP:    send_to_server_str("\x1b[A"); break;
         case VK_DOWN:  send_to_server_str("\x1b[B"); break;
@@ -1070,6 +1488,7 @@ static void handle_vk_arrow(int vk)
         switch (vk) {
         case VK_PRIOR: vt_term_scroll_by(&g_term,  g_term.rows); break;
         case VK_NEXT:  vt_term_scroll_by(&g_term, -g_term.rows); break;
+        case VK_END:   pour_skip(); return;
         default: return;
         }
         terminal_request_repaint();
@@ -1078,15 +1497,13 @@ static void handle_vk_arrow(int vk)
 
 static void handle_wheel(int notches)
 {
-    if (g_mode == F6_TELNET_ACTIVE) {
-        int abs_n = notches < 0 ? -notches : notches;
-        int i;
-        for (i = 0; i < abs_n; i++) {
+    int was = vt_term_scroll_offset(&g_term);
+    vt_term_scroll_by(&g_term, notches * 3);
+    terminal_request_repaint();
+    if (g_mode == F6_TELNET_ACTIVE && vt_term_scroll_offset(&g_term) == was) {
+        int i, n = notches < 0 ? -notches : notches;       /* nothing to scroll that way here */
+        for (i = 0; i < n; i++)
             send_to_server_str(notches > 0 ? "\x1b[A\x1b[A\x1b[A" : "\x1b[B\x1b[B\x1b[B");
-        }
-    } else {
-        vt_term_scroll_by(&g_term, notches * 3);
-        terminal_request_repaint();
     }
 }
 
@@ -1108,11 +1525,10 @@ static void on_evt_connected(void)
 static void on_evt_data(TelnetDataChunk *chunk)
 {
     if (!chunk) return;
-    if (chunk->data && chunk->len > 0) {
-        vt_term_feed_bytes(&g_term, chunk->data, (size_t)chunk->len);
-        vt_term_scroll_to_bottom(&g_term);
+    if (chunk->data && chunk->len > 0 && !g_q_drop) {
+        q_put(chunk->data, (size_t)chunk->len);
+        pour();
         render_status_line();   /* surface fresh CR/LF counts */
-        terminal_request_repaint();
     }
     telnet_proto_free_chunk(chunk);
 }
@@ -1122,8 +1538,8 @@ static void on_evt_closed(void)
     if (g_active_telnet) { telnet_proto_close(g_active_telnet); g_active_telnet = NULL; }
     if (g_active_finger) { finger_proto_close(g_active_finger); g_active_finger = NULL; }
     if (g_active_qotd)   { qotd_proto_close  (g_active_qotd);   g_active_qotd   = NULL; }
-    term_write("\r\nConnection closed.\r\n");
-    enter_shell_mode(TRUE);
+    g_q_end = END_CLOSED;
+    pour();
 }
 
 static void on_evt_error(const char *msg)
@@ -1132,7 +1548,8 @@ static void on_evt_error(const char *msg)
     {
         char buf[320];
         _snprintf(buf, sizeof(buf), "Error: %s\r\n", msg);
-        term_write(buf);
+        q_put((const unsigned char *)buf, strlen(buf));
+        pour();
     }
 }
 
@@ -1330,11 +1747,15 @@ static LRESULT CALLBACK render_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             vt_term_resize(&g_term, cols, rows);
             render_status_line();   /* diagnostic suffix tracks new dims */
         }
-        InvalidateRect(hwnd, NULL, FALSE);
+        terminal_request_repaint();
         return 0;
     }
 
     case WM_TIMER:
+        if (wParam == ID_TIMER_POUR) {
+            if (g_pour_on) pour_tick();
+            return 0;
+        }
         if (wParam == ID_TIMER_CURSOR_BLINK) {
             g_cursor_visible = !g_cursor_visible;
             if (g_term.scroll_offset == 0) {
@@ -1368,7 +1789,7 @@ static LRESULT CALLBACK render_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             logical_row = vt_term_visible_to_logical(&g_term, vis);
             vt_term_select_set(&g_term, g_sel_anchor_row, g_sel_anchor_col,
                                         logical_row, col);
-            InvalidateRect(hwnd, NULL, FALSE);
+            terminal_request_repaint();
             return 0;
         }
         break;
@@ -1479,6 +1900,19 @@ static LRESULT CALLBACK render_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
          * before anything else so they cannot fall through to the
          * arrow handler or the polish-5 VK-shell derivation. */
         ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        /* 2026-12-07: what is handled here must not come back as WM_CHAR.
+         * Selecting and copying in a Telnet session also sent the server 01
+         * and 03, which The Teletext's counts as violations, and Ctrl+C at
+         * the prompt answered twice. */
+        if (vk == VK_PAUSE || vk == VK_SCROLL) {   /* HOLD, on the keyboard; a key kept down counts once */
+            if (!(lParam & (1L << 30))) set_hold(!g_hold);
+            return 0;
+        }
+        g_swallow_next_char = ctrl && (vk == 'A' || vk == 'C' || vk == 'V') && !(GetKeyState(VK_MENU) & 0x8000);
+        if (ctrl && (vk == 'S' || vk == 'Q') && !(GetKeyState(VK_MENU) & 0x8000)) {
+            set_hold(vk == 'S');               /* the WM_CHAR that follows is dropped */
+            return 0;
+        }
         if (ctrl) {
             if (vk == 'A') {
                 vt_term_select_all(&g_term);
@@ -1495,6 +1929,10 @@ static LRESULT CALLBACK render_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                 /* No selection: fall through to existing Ctrl-C semantics.
                  * Active Telnet: send 0x03 to server.
                  * Shell: handle_char_shell(0x03) clears the line. */
+                if (g_mode == F6_TELNET_ACTIVE && !g_active_telnet) {
+                    pour_give_up();                   /* it has closed; the rest is not wanted */
+                    return 0;
+                }
                 if (g_mode == F6_TELNET_ACTIVE) {
                     unsigned char b = 0x03;
                     send_to_server_bytes(&b, 1);
@@ -1502,6 +1940,17 @@ static LRESULT CALLBACK render_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                 }
                 if (g_mode == F6_SHELL) {
                     handle_char_shell(0x03);
+                    return 0;
+                }
+                if ((g_mode == F6_FINGER_READING || g_mode == F6_QOTD_READING) && !g_q_drop) {
+                    pour_give_up();
+                    return 0;
+                }
+                if (g_mode == F6_DICT_READING) {      /* give the lookup up */
+                    q_clear();
+                    set_hold(FALSE);
+                    term_write("^C\r\n");
+                    close_active_session(FALSE);
                     return 0;
                 }
                 return 0;
@@ -1584,6 +2033,10 @@ static LRESULT CALLBACK render_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             g_swallow_next_char = FALSE;
             return 0;
         }
+        if (ch == 0x13 || ch == 0x11) {        /* XOFF, XON: the local hold, never sent */
+            set_hold(ch == 0x13);
+            return 0;
+        }
         if (g_mode == F6_SHELL) {
             /* Letters/digits/space are handled at WM_KEYDOWN; this path
              * still fires for Enter (0x0D), Backspace (0x08), Ctrl-L
@@ -1606,6 +2059,36 @@ static LRESULT CALLBACK render_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
         return 0;
     }
 
+    case WM_VSCROLL: {
+        int sb  = vt_term_scrollback_count(&g_term);
+        int off = vt_term_scroll_offset(&g_term);
+        int pos = sb - off;                     /* the top line on show */
+        switch (LOWORD(wParam)) {
+        case SB_LINEUP:    pos -= 1;           break;
+        case SB_LINEDOWN:  pos += 1;           break;
+        case SB_PAGEUP:    pos -= g_term.rows; break;
+        case SB_PAGEDOWN:  pos += g_term.rows; break;
+        case SB_TOP:       pos = 0;            break;
+        case SB_BOTTOM:    pos = sb;           break;
+        case SB_THUMBTRACK:
+        case SB_THUMBPOSITION: {
+            SCROLLINFO si;
+            ZeroMemory(&si, sizeof si);
+            si.cbSize = sizeof si;
+            si.fMask  = SIF_TRACKPOS;
+            GetScrollInfo(hwnd, SB_VERT, &si);
+            pos = si.nTrackPos;
+            break;
+        }
+        default: return 0;
+        }
+        if (pos < 0)  pos = 0;
+        if (pos > sb) pos = sb;
+        vt_term_scroll_by(&g_term, (sb - pos) - off);
+        terminal_request_repaint();
+        return 0;
+    }
+
     case WM_TELNET_NOTIFY:
         switch (wParam) {
         case TELNET_EVT_CONNECTED: on_evt_connected();                       return 0;
@@ -1613,6 +2096,10 @@ static LRESULT CALLBACK render_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
         case TELNET_EVT_ERROR:     on_evt_error((const char *)lParam);       return 0;
         case TELNET_EVT_CLOSED:    on_evt_closed();                          return 0;
         }
+        return 0;
+
+    case WM_TELNET_DICT:
+        on_dict_done((TermDict *)lParam);
         return 0;
 
     case WM_USER_FOCUS_RENDER:
@@ -1654,6 +2141,8 @@ void telnet_module_shutdown(void)
     if (g_active_telnet) { telnet_proto_close(g_active_telnet); g_active_telnet = NULL; }
     if (g_active_finger) { finger_proto_close(g_active_finger); g_active_finger = NULL; }
     if (g_active_qotd)   { qotd_proto_close  (g_active_qotd);   g_active_qotd   = NULL; }
+    pour_stop();
+    free(g_q); g_q = NULL; g_q_head = g_q_len = g_q_cap = 0;
     if (g_term_inited)   { vt_term_free(&g_term); g_term_inited = FALSE; }
     if (g_hFontTelnet)   { DeleteObject(g_hFontTelnet); g_hFontTelnet = NULL; }
     if (g_hBrushTermBg)  { DeleteObject(g_hBrushTermBg); g_hBrushTermBg = NULL; }
@@ -1673,6 +2162,8 @@ void telnet_module_activate(HWND content)
         ShowWindow(g_hBtnFingerWx,   SW_SHOW);
         ShowWindow(g_hBtnQotd,       SW_SHOW);
         ShowWindow(g_hBtnArchie,     SW_SHOW);
+        ShowWindow(g_hBtnDict,       SW_SHOW);
+        ShowWindow(g_hBtnHold,       SW_SHOW);
         ShowWindow(g_hRender,        SW_SHOW);
         GetClientRect(content, &rc);
         telnet_module_resize(content, rc.right - rc.left, rc.bottom - rc.top);
@@ -1744,6 +2235,15 @@ void telnet_module_activate(HWND content)
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
         0, 0, 100, 36, content,
         (HMENU)(INT_PTR)IDC_TELNET_BTN_ARCHIE, hInst, NULL);
+    g_hBtnDict = CreateWindowA("BUTTON", "Dictionary",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        0, 0, 100, 36, content,
+        (HMENU)(INT_PTR)IDC_TELNET_BTN_DICT, hInst, NULL);
+    g_hBtnHold = CreateWindowA("BUTTON", "HOLD",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        0, 0, HOLD_W, HOLD_H, content,
+        (HMENU)(INT_PTR)IDC_TELNET_BTN_HOLD, hInst, NULL);
+    w31_button_lamp(g_hBtnHold, FALSE);
 
     if (g_hFontUI) {
         SendMessageA(g_hBtnTelnet,     WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
@@ -1751,6 +2251,8 @@ void telnet_module_activate(HWND content)
         SendMessageA(g_hBtnFingerWx,   WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
         SendMessageA(g_hBtnQotd,       WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
         SendMessageA(g_hBtnArchie,     WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
+        SendMessageA(g_hBtnDict,       WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
+        SendMessageA(g_hBtnHold,       WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
     }
 
     /* Dispatch amendment 2026-06-15-2 (item 5): the "Local shell
@@ -1766,11 +2268,12 @@ void telnet_module_activate(HWND content)
     g_hStatus = NULL;
 
     g_hRender = CreateWindowExA(WS_EX_CLIENTEDGE, TELNET_RENDER_CLASS, "",
-        WS_CHILD | WS_VISIBLE,
+        WS_CHILD | WS_VISIBLE | WS_VSCROLL,
         0, 0, 100, 100, content,
         (HMENU)(INT_PTR)IDC_TELNET_RENDER, hInst, NULL);
 
     g_controls_created = TRUE;
+    apply_settings();
 
     GetClientRect(content, &rc);
     telnet_module_resize(content, rc.right - rc.left, rc.bottom - rc.top);
@@ -1789,6 +2292,8 @@ void telnet_module_deactivate(HWND content)
     ShowWindow(g_hBtnFingerWx,   SW_HIDE);
     ShowWindow(g_hBtnQotd,       SW_HIDE);
     ShowWindow(g_hBtnArchie,     SW_HIDE);
+    ShowWindow(g_hBtnDict,       SW_HIDE);
+    ShowWindow(g_hBtnHold,       SW_HIDE);
     ShowWindow(g_hRender,        SW_HIDE);
 }
 
@@ -1807,23 +2312,24 @@ void telnet_module_resize(HWND content, int w, int h)
     (void)content;
     if (!g_controls_created) return;
 
-    /* Five shortcuts share the whole width (2026-11-13: the Connect
+    /* Six shortcuts (Dictionary since 2026-12-06) share the whole width (2026-11-13: the Connect
      * toggle that took the right end until 1.5 is gone). */
-    btn_w = (w - 2 * margin - 4 * btn_gap) / 5;
+    btn_w = (w - 2 * margin - 5 * btn_gap) / 6;
     if (btn_w < 80) btn_w = 80;
 
     /* Top: shortcut bar (Telnet / Finger News / Finger Weather /
-     * QOTD / Archie). Dispatch 2026-06-25: moved from the bottom of the
+     * QOTD / Archie / Dictionary). Dispatch 2026-06-25: moved from the bottom of the
      * view to the top, directly below the tab row. */
     bar_y = margin;
 
     /* Terminal box fills the rest, shifted down by the bar height plus
      * the same 8 px gap the bar used to leave above it at the bottom.
-     * render_h runs down to the bottom margin -- no overlap, no gap. */
+     * Below it, after the same gap, the HOLD key (2026-12-07): 34 px. */
     render_y = bar_y + btn_h + bar_gap;
-    render_h = h - margin - render_y;
+    render_h = h - margin - HOLD_H - bar_gap - render_y;
     if (render_h < 200) render_h = 200;
     MoveWindow(g_hRender, margin, render_y, w - 2 * margin, render_h, TRUE);
+    MoveWindow(g_hBtnHold, margin, render_y + render_h + bar_gap, HOLD_W, HOLD_H, TRUE);
 
     x = margin;
     y = bar_y;
@@ -1831,8 +2337,9 @@ void telnet_module_resize(HWND content, int w, int h)
     MoveWindow(g_hBtnFingerNews, x, y, btn_w, btn_h, TRUE); x += btn_w + btn_gap;
     MoveWindow(g_hBtnFingerWx,   x, y, btn_w, btn_h, TRUE); x += btn_w + btn_gap;
     MoveWindow(g_hBtnQotd,       x, y, btn_w, btn_h, TRUE); x += btn_w + btn_gap;
+    MoveWindow(g_hBtnArchie,     x, y, btn_w, btn_h, TRUE); x += btn_w + btn_gap;
     /* the last one takes the rounding, so the row ends on the margin */
-    MoveWindow(g_hBtnArchie,     x, y, (w - margin) - x > btn_w ? (w - margin) - x : btn_w,
+    MoveWindow(g_hBtnDict,       x, y, (w - margin) - x > btn_w ? (w - margin) - x : btn_w,
                btn_h, TRUE);
 }
 
@@ -1843,6 +2350,11 @@ void telnet_module_resize(HWND content, int w, int h)
 static void trigger_shortcut(int id)
 {
     const char *cmd = NULL;
+    if (id == IDC_TELNET_BTN_DICT) {          /* the word is the user's to type */
+        macro_inject("dict ", FALSE);
+        SetFocus(g_hRender);
+        return;
+    }
     switch (id) {
     case IDC_TELNET_BTN_TELNET:    cmd = "telnet telnet.teletext.ca";          break;
     case IDC_TELNET_BTN_FINGER_N:  cmd = "finger news@finger.teletext.ca";     break;
@@ -1858,7 +2370,7 @@ static void trigger_shortcut(int id)
      * and the open_*-failure branches) re-enables all four together
      * when the connection ends, so the UI never gets stuck. */
     enable_macro_buttons(FALSE);
-    macro_inject(cmd);
+    macro_inject(cmd, TRUE);
     SetFocus(g_hRender);
 }
 
@@ -1869,6 +2381,11 @@ BOOL telnet_module_on_command(HWND content, WPARAM wParam, LPARAM lParam)
 
     (void)content; (void)lParam;
 
+    if (id == IDC_TELNET_BTN_HOLD && (code == BN_CLICKED || code == BN_DOUBLECLICKED)) {
+        set_hold(!g_hold);
+        SetFocus(g_hRender);
+        return TRUE;
+    }
     if (code == BN_CLICKED) {
         switch (id) {
         case IDC_TELNET_BTN_TELNET:
@@ -1876,6 +2393,7 @@ BOOL telnet_module_on_command(HWND content, WPARAM wParam, LPARAM lParam)
         case IDC_TELNET_BTN_FINGER_W:
         case IDC_TELNET_BTN_QOTD:
         case IDC_TELNET_BTN_ARCHIE:
+        case IDC_TELNET_BTN_DICT:
             trigger_shortcut(id);
             return TRUE;
         default:

@@ -1,0 +1,44 @@
+;; Documents: PDF and DjVu (docs/2026-12-06_Document_Viewer_B4.md).
+;; DRAFT wording, facts only: the operator's editorial pass is owed.
+;; Facts from src/docview_module.c, src/web_module.c, src/docrender_client.c.
+%map doc_overview 1900
+%map doc_trouble 1901
+
+@topic doc_overview | Documents: PDF and DjVu | documents;PDF;DjVu;viewer;Save;printing a document;zoom;pages;Document Info;security;32 MB | doc
+When you click a link to a PDF or DjVu document in the [[web_overview|Web]] service, Navigator shows the document in its own window, page by page.
+
+Documents have no button on the ribbon and no icon on the Active Desktop: they open only from a link. To go back to the page with the link, choose Web. Navigator keeps the document until you open another one.
+
+= Reading
+- **Previous** and **Next** turn the page. So do PAGE UP and PAGE DOWN; HOME and END go to the first and the last page.
+- **Zoom In** and **Zoom Out** change the size, up to 400%. **Fit Page** shows the whole page, **Fit Width** its full width.
+- Move about a large page with the scroll bars, the mouse wheel or the arrow keys.
+
+= Saving and Printing
+**Save...** saves the document to a file, exactly as the server sent it. **Print...** prints all of it or the pages you choose. **Info...** shows the type of document, the number of pages, the page size, and the address it came from.
+
+= How Documents Are Kept Apart
+A document can come from any server, so Navigator does not draw it itself. A separate process does, one for each document. That process has no access to the network or to your files, its memory and time are limited, and it ends when you open another document or close Navigator.
+
+Links, forms and scripts inside a document do nothing. In a PDF, pictures in the JPEG 2000 format are shown only when the document comes from The Teletext; elsewhere a grey box takes their place.
+
+= The Newspaper
+To read The Teletext itself, with its Back Issues and the archive on FTP, open [[newsp_overview|The Newspaper]].
+
+- [[doc_trouble|Document Troubleshooting]]
+
+@topic doc_trouble | Document Troubleshooting | documents;PDF;DjVu;troubleshooting;https;32 MB;errors | doc
+= "https documents aren't supported yet"
+The Web service fetches by plain HTTP. A document on a secure (https://) address cannot be opened in this version.
+
+= "This document is larger than 32 MB; it was not opened."
+Navigator opens documents of up to 32 MB.
+
+= "That address did not send a PDF document."
+The address ends like a document's, but the server sent something else, often a web page. For a DjVu address the message says DjVu.
+
+= "This document could not be shown."
+The document is damaged, or drawing it took too long. If it was received whole, the link still works in another program.
+
+= "This page could not be shown."
+That page is damaged or needs too much memory. The other pages can still be read. A smaller size may help.

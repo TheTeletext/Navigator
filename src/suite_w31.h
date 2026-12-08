@@ -72,6 +72,12 @@ typedef struct {
 } w31_button_t;
 void w31_draw_button(HDC hdc, const RECT *rc, const w31_button_t *b);
 
+/* A small red lamp set into a push button's cap, top left, after the lock keys
+ * of the Tandy 1000 SX (2026-12-07, the Terminal's HOLD key,
+ * docs/2026-12-07_Navigator_Terminal_Throttle_Hold_Scrollbar.md). btn is a
+ * stock push button of Navigator's; the first call gives it the lamp. */
+void w31_button_lamp(HWND btn, BOOL lit);
+
 /* Disabled text the Windows way: white copy offset 1,1 under a shadow
  * copy. Readable on the face colour, unlike plain gray. */
 void w31_draw_text_disabled(HDC hdc, const char *s, int n, RECT *rc, UINT fmt);

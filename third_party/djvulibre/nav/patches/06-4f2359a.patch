@@ -1,0 +1,19 @@
+DjVuLibre upstream commit 4f2359aa9533f6f125102cec874aaf6e718585f0
+Leon Bottou <upstream>, 2026-11-04 10:28:49 -0500
+more uint64_t to catch potential overflows
+
+diff --git a/libdjvu/IW44Image.cpp b/libdjvu/IW44Image.cpp
+index f947daf..f52c57e 100644
+--- a/libdjvu/IW44Image.cpp
++++ b/libdjvu/IW44Image.cpp
+@@ -784,8 +784,8 @@ IW44Image::Map::image(int subsample, const GRect &rect,
+   work.xmax = ((needed[0].xmax-1) & ~(boxsize-1) ) + boxsize;
+   work.ymax = ((needed[0].ymax-1) & ~(boxsize-1) ) + boxsize;
+   // -- allocate work buffer
+-  int dataw = work.xmax - work.xmin;     // Note: cannot use inline width() or height()
+-  int datah = work.ymax - work.ymin;     // because Intel C++ compiler optimizes it wrong !
++  uint64_t dataw = work.xmax - work.xmin;     // Note: cannot use inline width() or height()
++  uint64_t datah = work.ymax - work.ymin;     // because Intel C++ compiler optimizes it wrong !
+   short *data;
+   GPBuffer<short> gdata(data,dataw*datah);
+   // Fill working rectangle

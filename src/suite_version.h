@@ -61,7 +61,7 @@
 /* ---- edit these, and only these ---------------------------------- */
 
 #define SUITE_VERSION_MAJOR   2
-#define SUITE_VERSION_MINOR   0
+#define SUITE_VERSION_MINOR   5
 #define SUITE_VERSION_PATCH   0
 
 /* Pre-release suffix, including its leading hyphen. Set to "" for a

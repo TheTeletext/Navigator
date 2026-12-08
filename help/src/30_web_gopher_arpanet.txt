@@ -53,17 +53,20 @@ The status bar shows "Connecting to" and the host, then how much of the page has
 
 While a page is being fetched, The Teletext's emblem at the right of the toolbar turns like a globe, with a moon in orbit round it and meteors passing behind, and the buttons and the URL box are dimmed except Stop. **Stop** discards the page when it arrives and shows "Stopped."; the transfer itself runs to its end. When the page is done or stopped, the emblem finishes its turn and comes to rest. Click the emblem to open http://www.teletext.ca/.
 
-Addresses beginning gopher:// open in the [[gopher_overview|Gopher]] service, and addresses beginning ftp:// in the [[ftp_overview|FTP]] service.
+Addresses beginning gopher:// open in the [[gopher_overview|Gopher]] service, addresses beginning ftp:// in the [[ftp_overview|FTP]] service, and addresses beginning dict:// in the [[dict_overview|Dictionary]].
 
 @topic web_settings | Web Settings | Web;settings;history | web
 The Web service has no settings. It remembers the last 64 pages for Back and Forward while Navigator runs, and nothing after it closes.
 
-@topic web_usage | Browsing the Web | Web;links;copying text;scrolling;sound;Flash;Active Channel;languages;Japanese;Chinese;Greek;character set;background;animation | web
+@topic web_usage | Browsing the Web | Web;links;saving a link;Save link as;copying text;scrolling;sound;Flash;Active Channel;languages;Japanese;Chinese;Greek;character set;background;animation | web
 = Links
 Point to a link and the pointer becomes a hand, and the status bar shows its address. Click to follow it.
 
 = Scrolling
 Use the scroll bar, the mouse wheel, or UP ARROW, DOWN ARROW, PAGE UP, PAGE DOWN, HOME and END.
+
+= Saving a link
+To save what a link leads to without opening it, click the link with the right mouse button and choose **Save link as...** Choose a folder and a name, then Save. The file is saved exactly as the server sends it, and the status bar says when it is done. Links to secure (https://) addresses cannot be saved.
 
 = Copying text
 Drag across text to select it, then press CTRL+C, or click with the right mouse button and choose Copy. CTRL+A selects the whole page; ESC clears the selection.
@@ -76,10 +79,13 @@ Drag across text to select it, then press CTRL+C, or click with the right mouse 
 = Flash movies
 A movie in a page plays in its place; an address ending in .swf fills the window. Click a movie to give it the mouse and keyboard. When you leave the Web service the movie stops; it starts again from its first frame when you return.
 
+= PDF and DjVu documents
+A link to a .pdf or .djvu document opens it page by page. See [[doc_overview|Documents: PDF and DjVu]].
+
 = Active Channels
 An address of a .cdf Active Channel file is read, and the status bar reports how many items it has. The channel itself is not displayed.
 
-The Web service cannot save pages or files to disk.
+The Web service cannot save pages or files to disk, except PDF and DjVu documents.
 
 = Pages in other languages
 A page tells the browser which character set it is written in, and the Web service reads it in that set: Japanese (Shift_JIS and EUC-JP), Traditional Chinese (Big5), Simplified Chinese, Korean, Greek (ISO-8859-7, also called ELOT 928, and Windows-1253), the Western European sets used for French and other languages (ISO-8859-1 and Windows-1252), Central European and Cyrillic sets, and UTF-8. A page that does not say is read as Western European. A page opened from an Active Channel that does not say is read in the channel's own character set. The fonts for these scripts come with Windows; nothing needs to be installed.
@@ -171,7 +177,7 @@ One item is the current item, shown highlighted. Click an item to make it curren
 - **Pictures** (GIF and other images) open in a window of their own. Close it with its Control-menu box.
 - **Sounds** play through your speakers.
 - **Files** and **archives** open a Save As dialog box, so you can choose where to save them. Files whose names end in .mp3 or .au are played instead.
-- **Web links** whose address is given open in the [[web_overview|Web]] service.
+- **Web links** whose address is given open in the [[web_overview|Web]] service. One whose address begins dict:// opens in the [[dict_overview|Dictionary]].
 
 Telnet sessions, video and other kinds of item are shown with their icons, but cannot be opened. The status bar names the kind of the current item, and the server it comes from when that is another one.
 
@@ -182,7 +188,7 @@ Items from a Gopher+ server can tell more about themselves, come in more than on
 - **Back** (or ALT+LEFT ARROW) returns to what you were reading before, whatever it was.
 - **Home** (or M) opens The Teletext's Gopher server.
 
-Menus you return to are shown again at once, as you left them. To fetch the current menu or document again, press F5, or click with the right mouse button and choose Refresh.
+Back and Up ask the server again, so you always see the menu or document as it is now, at the place where you left it. The answer to a form is the exception: it is shown as it was, and the form is not sent again. To fetch the current menu or document again, press F5, or click with the right mouse button and choose Refresh.
 
 = Item Info
 Choose **Item Info** (or press CTRL+I, or =) to see the current item's name, kind, server, port, selector and Gopher address, and the address of what you are reading.
@@ -245,6 +251,9 @@ The server gives this Web item without an address of the form URL:http://...
 = "image decode failed."
 The picture could not be read.
 
+= "The picture is incomplete" or "Saved, but the file is incomplete"
+The connection ended before everything had arrived. What did arrive is shown or saved. Open the item again to fetch the whole of it.
+
 = "Audio service busy (Stop first)."
 A sound is already playing.
 
@@ -277,6 +286,8 @@ The Teletext has recreated FTP-Mail as a working service, with the command flow 
 = ARPANET in Navigator
 The ARPANET service sends a short message by FTP-Mail, with the MAIL command of RFC 765. No account or password is needed. It is set up for The Teletext's server, arpanet.teletext.ca, port 2121, and its mailbox INFO@TELETEXT.
 
+Open it from the ARPANET FTP-Mail icon on the [[home_overview|Active Desktop]]. It has no button on the ribbon: to leave it, choose START or any service.
+
 - [[arpa_connect|Connecting to an FTP-Mail Server]]
 - [[arpa_settings|ARPANET Settings]]
 - [[arpa_usage|Writing and Sending a Message]]
@@ -286,9 +297,9 @@ The ARPANET service sends a short message by FTP-Mail, with the MAIL command of 
 1. Check the **Server** box (arpanet.teletext.ca) and the **Port** box (2121).
 2. Choose **Connect**.
 
-Navigator opens a connection, waits for the server's greeting and closes the connection again. The status bar shows each line the server sends. When the greeting arrives, the To and Message boxes and the Send and Clear buttons become available, and Server and Port are locked.
+Navigator opens a connection, waits for the server's greeting and closes the connection again. The status bar shows each line the server sends. When the greeting arrives, the To and Message boxes and the **Clear** button, to the left of Connect, become available, and Server and Port are locked.
 
-FTP-Mail keeps no connection open between messages: each Send opens its own, and so does Disconnect.
+FTP-Mail keeps no connection open between messages: each message you send opens its own, and so does Disconnect.
 
 To disconnect, choose **Disconnect**. Navigator says goodbye to the server, clears the message and puts the To box back to INFO@TELETEXT.
 
@@ -298,19 +309,29 @@ To disconnect, choose **Disconnect**. Navigator says goodbye to the server, clea
 
 The ARPANET service remembers nothing after Navigator closes.
 
-@topic arpa_usage | Writing and Sending a Message | ARPANET;writing a message;Send;Clear;message size | arpa
+@topic arpa_usage | Writing and Sending a Message | ARPANET;writing a message;sending a message;period;Clear;message size;empty message | arpa
 1. Connect, as described in [[arpa_connect|Connecting to an FTP-Mail Server]].
 2. Check the **To** box, and press ENTER to move to the message.
 3. Type the message in the **Message** box. ENTER starts a new line.
-4. Choose **Send**, or press CTRL+ENTER.
+4. To send the message, type a period ( . ) alone on a line and press ENTER.
 
+There is no Send button. In FTP-Mail, the line holding only a period is what ends a message and sends it, and Navigator works the same way.
+
+= The period line
+- The line must hold one period and nothing else. Two periods, or a period with a space before or after it, are ordinary text, and ENTER starts a new line.
+- Press ENTER right after the period.
+- Your message must contain at least one line of text. The server does not accept an empty message: a period with nothing above it is declined, with a reply that begins with 550. Nothing is locked, so you can add a line above the period and send again.
+- A line of only a period cannot be part of a message. If you paste text that holds one, the message ends there, and everything after it is not sent.
+
+= After sending
+Navigator sends the message with the MAIL command and shows the server's replies in the status bar. When the server accepts it, with a reply that begins with 250, the message is locked, so it is not sent twice. Choose **Clear** to unlock and empty the Message box and write another; the To box is kept.
+
+If the server refuses the message, or cannot be reached, nothing is locked. Correct the To box or the message, then press ENTER right after the period again.
+
+= Size and characters
 Under the message, **Bytes used** counts its size against the server's limit of 2048 bytes, and says "over cap" when it is too long.
 
-Navigator sends the message with the MAIL command and shows the server's replies in the status bar. When the server accepts it, the message is locked and Send is dimmed, so it is not sent twice. Choose **Clear** to empty the message and write another; the To box is kept.
-
 Before sending, line endings are made standard, and control characters (except TAB) and terminal escape sequences are removed.
-
-A line holding only a period ends a message in FTP-Mail. Pressing ENTER at the end of such a line sends the message, and a line of only a period cannot be part of a message: everything after it is not sent.
 
 @topic arpa_trouble | ARPANET Troubleshooting | ARPANET;troubleshooting;errors;FTP-Mail | arpa
 = "Server and Port are required." or "Port must be 1-65535."
@@ -326,7 +347,7 @@ The server did not answer on that port. The Teletext's FTP-Mail server uses port
 The server answered but did not greet as an FTP-Mail server. Check the port.
 
 = The server's reply begins with 550
-The mailbox in the To box is not known to the server.
+The mailbox in the To box is not known to the server, or the message is empty. Check the To box, and type at least one line of text above the period.
 
 = The server's reply begins with 552
 The message is longer than the server accepts. Shorten it to 2048 bytes or less.

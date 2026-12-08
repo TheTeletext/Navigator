@@ -1,13 +1,15 @@
 ;; Chapter 1: Introduction (printed manual only). Facts: Navigator's code
 ;; and installer; the OS statement is the one used on every channel.
 @topic intro_welcome | Introduction | introduction;Teletext Navigator;overview | intro:000
-Teletext Navigator connects your computer to the information services of The Teletext the way the networks of the 1980s and 1990s reached them. Each service has its own button on the ribbon:
+Teletext Navigator connects your computer to the information services of The Teletext the way the networks of the 1980s and 1990s reached them. Each service has its own button on the ribbon, except ARPANET, The Newspaper and GW-BASIC, which open from their icons on the Active Desktop:
 
 - **RIPscrip**, a graphical bulletin board drawn in RIPscrip 1.54.
+- **BBS**, The Teletext's own bulletin board, and others, in ANSI.
 - **NABU**, the Canadian cable computer network of 1983, on an emulated NABU Personal Computer or on a real one.
 - **Videotex**, the Minitel and NAPLPS videotex services.
-- **Web**, a World Wide Web browser of the 1990s, with Flash.
+- **Web**, a World Wide Web browser of the 1990s, with Flash, and with PDF and DjVu documents.
 - **Gopher**, the menus of Gopherspace.
+- **Gemini**, the capsules of the small Internet.
 - **ARPANET**, mail sent the FTP-Mail way.
 - **WAIS**, full-text search in Z39.50-1988 (Version 1).
 - **Archie**, the first Internet search engine, created in Montreal.
@@ -15,7 +17,9 @@ Teletext Navigator connects your computer to the information services of The Tel
 - **Newsgroups**, a Netnews reader.
 - **IRC**, the #retro channel as it happens.
 - **CU-SeeMe**, live television over the Internet.
-- **Terminal**, Telnet, Finger and QOTD.
+- **Terminal**, Telnet, Finger and QOTD, at the speed of a modem.
+- **Dictionary**, nine dictionaries by the DICT protocol, from Webster's of 1913 to Greek and French, and a list of other servers; the Webster protocol that came before it; and a thesaurus in both.
+- **The Newspaper**, The Teletext itself, page by page.
 - **GW-BASIC**, Microsoft's BASIC on a built-in PC.
 
 Each service is set up for The Teletext's own server, so you can connect at once; most of them also let you name another host.
@@ -25,6 +29,8 @@ Teletext Navigator wears the look of Windows 3.11 on purpose. Its navy title bar
 
 Two services do contain emulated machines, because their programs were written for a computer, not for a screen: the **NABU** service runs a NABU Personal Computer, and the **GW-BASIC** service runs an IBM PC compatible, so that the programs written for them run as they did. Navigator itself remains a native program around them.
 
+One service is the exception, on purpose. **Gemini**, a protocol of 2019, is drawn in violet and lavender, in a modern style of its own.
+
 **WinHelp, brought back.** Microsoft no longer includes WinHelp, the Help system of Windows 3.1, in Windows 10 and Windows 11. The Teletext went out of its way to bring it back. Navigator's Help is a real WinHelp system: its Help files are authentic .HLP files, compiled with the original Microsoft Help Compiler of 1993, and they are shown by **The Teletext WinHelp**, The Teletext's open-source revival of the WinHelp viewer. Based on the WinHelp viewer of the Wine project, it is faithful to WinHelp 3.1 down to the Search dialog box and the shadows under its pop-up definitions, and it opens the Help files of other Windows 3.0 and 3.1 programs as well. Its source code is at https://github.com/TheTeletext/WinHelp. See [[helpuse_intro|Using Help]].
 
 @topic intro_need | What You Need | requirements;system requirements;Windows 10;Windows 11 | intro:020
@@ -32,6 +38,7 @@ Two services do contain emulated machines, because their programs were written f
 - A connection to the Internet. Every service except GW-BASIC reaches a server on the Internet.
 - A sound device, for the sound of CU-SeeMe, NABU, GW-BASIC and the sounds in Gopher and the Web.
 - A screen of at least 1280 by 960 pixels. The Navigator window is never smaller than that.
+- For The Newspaper, the Microsoft Edge WebView2 Runtime, which is part of Windows 11 and of most Windows 10 computers.
 - For RealAudio links in the Web service, RealPlayer or another program that Windows uses for .ram files.
 
 @topic intro_conventions | Conventions Used in This Manual | conventions;typographic conventions;keys | intro:030

@@ -106,6 +106,10 @@ int  lc_wait(line_conn_t *c, SOCKET s, int write, int timeout_ms, int op);
  * LC_ERR. *truncated (may be NULL) is set if the line ran past LC_LINE_MAX
  * and the rest was dropped. timeout_ms is the longest silence allowed. */
 int  lc_read_line(line_conn_t *c, int timeout_ms, char **line, int *truncated);
+/* The same for a protocol that ends a reply with a byte of its own and no
+ * LF after it (Webster's 0x80, 2026-12-07): the read ends at an LF or at
+ * that byte, which is taken off too; *at_stop says which it was. */
+int  lc_read_line_or(line_conn_t *c, int timeout_ms, int stop, char **line, int *at_stop);
 int  lc_buffered(line_conn_t *c);         /* bytes received, not yet read */
 
 /* Guarded send of "VERB" or "VERB arg" plus CRLF. allow is a NULL-ended

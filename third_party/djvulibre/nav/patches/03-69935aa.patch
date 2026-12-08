@@ -1,0 +1,17 @@
+DjVuLibre upstream commit 69935aa3e82bc47623e10c4833d5044939e75474
+Leon Bottou <upstream>, 2026-10-14 20:24:41 -0600
+extra check in mmr decoder prevents harmless underflow
+
+diff --git a/libdjvu/MMRDecoder.cpp b/libdjvu/MMRDecoder.cpp
+index c77dab2..9066c58 100644
+--- a/libdjvu/MMRDecoder.cpp
++++ b/libdjvu/MMRDecoder.cpp
+@@ -590,7 +590,7 @@ MMRDecoder::scanruns(const unsigned short **endptr)
+   for(a0=0,rle=0,b1=*pr++;a0 < width;)
+     {
+       // Check for buffer overflow
+-      if (xr > lineruns+width+2 || pr > prevruns+width+2 || pr < prevruns)
++      if (xr > lineruns+width+2 || pr > prevruns+width+2 || pr < prevruns || a0 < 0)
+ 	G_THROW(invalid_mmr_data);
+       // Process MMR codes
+       const int c=mrtable->decode(src);

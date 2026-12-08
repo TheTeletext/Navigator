@@ -219,6 +219,8 @@ static int  g_flash_reset = 0;   /* the flashing region's reset_after      */
  * capture a burst to catch it. */
 #define RIP_FLASH_MS        130
 #define RIP_FLASH_TIMER_ID  0xB102
+#define RIP_PAGE_TIMER_ID   0xB103
+#define RIP_PAGE_QUIET_MS   1500     /* see rip_page_progress */
 
 /* Optional capture of the payload stream for the diff harness. Set the
  * MGT_RIP_CAPTURE environment variable to a file path before launching
@@ -246,6 +248,8 @@ static int  g_in_ripline = 0;    /* inside a RIP command line: not text   */
 
 static void rip_set_session_ui(BOOL connected);
 static void rip_status(const char *fmt, ...);
+static void rip_page_open(void);
+static void rip_page_close(void);
 static void rip_press_cancel_for_redraw(void);
 static int  rip_consume(const unsigned char *data, int len);
 static void rip_scan_reset(void);
@@ -534,6 +538,7 @@ static int rip_zmodem_begin(const char *why)
 
     g_zmodem_active = TRUE;
     g_zsig_len      = 0;
+    rip_page_close();       /* the status line is the transfer's now */
     rip_notice_set(why ? why : "Receiving file...", TRUE);
     rip_status("Zmodem receive started. Press Esc to cancel.");
     return 1;
@@ -579,6 +584,7 @@ static int rip_send_command(const char *cmd)
     }
 
     n = strlen(cmd);
+    if (!is_download) rip_page_open();
     rip_send_raw(cmd, (int)n);
     if (cmd[n - 1] != '\r' && cmd[n - 1] != '\n')
         rip_send_raw("\r", 1);
@@ -781,27 +787,69 @@ static void rip_hotkey_activate(HWND hwnd, int idx)
 /* Page progress in the status bar (2026-11-11,
  * docs/2026-11-11_STATUS_PROGRESS.md). A RIPscrip page is a Telnet stream
  * with no length, so there is no bar: the bytes of the page so far, then
- * "Page: Done" when the scene ends with RIP_NO_MORE. Below 64 bytes since
- * the last page ended (an echoed key, a Telnet reply) nothing is said. */
+ * "Page: Done". Below 64 bytes (an echoed key, a Telnet reply) nothing is
+ * said.
+ *
+ * The end of a page (2026-12-08, docs/2026-12-08_Navigator_RIPscrip_PageDone.md)
+ * is RIP_NO_MORE where the board sends it. The Teletext's does not:
+ * there the page is done when nothing has come for
+ * RIP_PAGE_QUIET_MS. That board pauses under 0.1 s inside a page, and 3 s
+ * before each update of its News Ticker.
+ *
+ * A page begins at the connection, at RIP_RESET_WINDOWS, and when the user
+ * sends something. What comes between pages (the ticker's updates) is
+ * drawn, but the page stays done. */
 static unsigned long g_page_bytes = 0;
 static unsigned long g_page_seen_nomore = 0;
+static unsigned long g_page_seen_resets = 0;
+static BOOL          g_page_open = FALSE;
 
-static void rip_page_progress(int len)
+static void rip_page_open(void)
+{
+    g_page_open  = TRUE;
+    g_page_bytes = 0;
+    if (g_hCanvas) KillTimer(g_hCanvas, RIP_PAGE_TIMER_ID);
+}
+
+static void rip_page_close(void)
+{
+    g_page_open  = FALSE;
+    g_page_bytes = 0;
+    if (g_hCanvas) KillTimer(g_hCanvas, RIP_PAGE_TIMER_ID);
+}
+
+static void rip_page_say(BOOL done)
 {
     char warn[128] = "";
-    if (!g_rip_enabled) return;
     /* a mouse-region overflow is still said, after the page text */
     if (g_parser.scene_dropped > 0)
         _snprintf(warn, sizeof warn, "  WARNING: %d mouse regions over the limit of %d refused",
                   g_parser.scene_dropped, RIP_MAX_BUTTONS);
     warn[sizeof warn - 1] = '\0';
+    if (done) rip_status("Page: Done%s", warn);
+    else      rip_status("Reading page: %lu bytes%s", g_page_bytes, warn);
+}
+
+static void rip_page_progress(int len)
+{
+    BOOL ended = g_parser.stats.no_more != g_page_seen_nomore;
+    BOOL begun = g_parser.stats.resets  != g_page_seen_resets;
+
+    if (!g_rip_enabled) return;
+    g_page_seen_nomore = g_parser.stats.no_more;
+    g_page_seen_resets = g_parser.stats.resets;
+    if (ended) {
+        rip_page_close();
+        rip_page_say(TRUE);
+        /* one chunk can end a page and begin the next */
+        if (!begun || g_parser.stats.page_ended) return;
+    }
+    if (begun) rip_page_open();
+    if (!g_page_open) return;
     g_page_bytes += (unsigned long)len;
-    if (g_parser.stats.no_more != g_page_seen_nomore) {
-        g_page_seen_nomore = g_parser.stats.no_more;
-        g_page_bytes = 0;
-        rip_status("Page: Done%s", warn);
-    } else if (g_page_bytes >= 64) {
-        rip_status("Reading page: %lu bytes%s", g_page_bytes, warn);
+    if (g_page_bytes >= 64) {
+        rip_page_say(FALSE);
+        SetTimer(g_hCanvas, RIP_PAGE_TIMER_ID, RIP_PAGE_QUIET_MS, NULL);
     }
 }
 
@@ -1025,6 +1073,7 @@ static void rip_close_session(void)
     /* No session, no pending press: never leave a region inverted or a
      * flash timer waiting to send into a closed socket. */
     rip_press_cancel_for_redraw();
+    rip_page_close();
     if (g_telnet) { telnet_proto_close(g_telnet); g_telnet = NULL; }
     g_connected = FALSE;
     rip_scan_reset();
@@ -1087,6 +1136,8 @@ static void rip_do_connect(void)
      * region list that is about to be emptied. */
     rip_press_cancel_for_redraw();
     rip_parser_init(&g_parser, &g_surf);
+    g_page_seen_nomore = g_page_seen_resets = 0;    /* as the parser's */
+    rip_page_open();
     g_rip_enabled = TRUE;
     g_ever_drew   = FALSE;
     g_zsig_len    = 0;
@@ -1234,7 +1285,7 @@ static void rip_on_data(TelnetDataChunk *chunk)
         }
         if (drew) g_ever_drew = TRUE;
         /* Status (2026-11-11, docs/2026-11-11_STATUS_PROGRESS.md): the
-         * page's bytes so far, then "Page: Done" at RIP_NO_MORE. This
+         * page's bytes so far, then "Page: Done" at its end. This
          * replaces the per-chunk diagnostic line "host:port  N commands,
          * N drawn, N deferred"; the overflow warning is kept. */
         rip_page_progress(chunk->len);
@@ -1494,7 +1545,7 @@ static LRESULT CALLBACK RipCanvasProc(HWND hwnd, UINT msg,
              * into an unrecognised one. Dropping it keeps the token
              * stream clean; nothing on this service asks the user to
              * type free text into a graphics scene. */
-            if (g_parser.button_count == 0) rip_send_raw(&c, 1);
+            if (g_parser.button_count == 0) { rip_page_open(); rip_send_raw(&c, 1); }
             return 0;
         }
         break;
@@ -1534,6 +1585,12 @@ static LRESULT CALLBACK RipCanvasProc(HWND hwnd, UINT msg,
                                label[0] ? " for " : "", label);
             }
             g_flash_idx = -1;
+            return 0;
+        }
+        if (wParam == RIP_PAGE_TIMER_ID) {
+            BOOL open = g_page_open;
+            rip_page_close();
+            if (open) rip_page_say(TRUE);
             return 0;
         }
         if (wParam == RIP_NOTICE_TIMER_ID) {

@@ -44,6 +44,13 @@ typedef struct suite_module {
     void      (*on_resize)(HWND content_panel, int w, int h);
     BOOL      (*on_command)(HWND content_panel, WPARAM wParam, LPARAM lParam);
     BOOL      (*has_unsaved_state)(void);
+    /* Navigator 2.1 (2026-11-30, docs/2026-11-30_NAVIGATOR_21_GEMINI_SECURE_PHASE2.md):
+     * TRUE for a module that has NO ribbon button and is opened only from
+     * its Active Desktop icon (ARPANET FTP-Mail). It stays in the module
+     * table because the desktop opens a module by looking its command id
+     * up there (suite_set_active_module). The default, FALSE, is a ribbon
+     * tab, so a row that leaves this out is never silently hidden. */
+    BOOL        desktop_only;
 } suite_module_t;
 
 /* Module command IDs (Phase 6a F1-F6 ordering). Exposed here so the
@@ -70,9 +77,23 @@ typedef struct suite_module {
 #define SUITE_ID_BTN_FTP      (SUITE_ID_BTN_BASE + 14)  /* 2026-11-12, docs/2026-11-12_FTP_TAB.md */
 #define SUITE_ID_BTN_NEWSGROUPS (SUITE_ID_BTN_BASE + 15) /* 2026-11-13, docs/2026-11-13_NETNEWS_TAB.md */
 #define SUITE_ID_BTN_BBS      (SUITE_ID_BTN_BASE + 16)  /* 2026-11-15, docs/2026-11-15_NAVIGATOR_17_BBS_TAB.md */
+#define SUITE_ID_BTN_DICT     (SUITE_ID_BTN_BASE + 18)  /* 2026-12-06, Navigator 2.1, docs/2026-12-06_DICT_Phase2_Navigator_Client.md */
+#define SUITE_ID_BTN_GEMINI   (SUITE_ID_BTN_BASE + 17)  /* 2026-11-30, Navigator 2.1, docs/2026-11-30_NAVIGATOR_21_GEMINI_SECURE_PHASE2.md */
 /* Navigator 1.5: the Home launcher, the first ribbon button and the
  * launch default. Kept apart from the tab block so no old id moves. */
 #define SUITE_ID_HOME         150
+/* 2026-12-05 (docs/2026-12-05_Navigator_Newspaper_Module.md): the
+ * Newspaper, a desktop_only module like ARPANET: a g_modules[] row with
+ * desktop_only TRUE (and its parallel g_ribbon[] row, for the F1 topic),
+ * so no ribbon button and the 1280 x 960 minimum is unchanged. Opened by
+ * suite_set_active_module from its Active Desktop icon. Kept beside SUITE_ID_HOME, outside the tab
+ * block, so no old id moves. */
+#define SUITE_ID_NEWSPAPER    151
+/* 2026-12-06 (docs/2026-12-06_Document_Viewer_B1.md): the Document
+ * module (PDF and DjVu from the Web tab's links). desktop_only like
+ * ARPANET and the Newspaper, but with NO desktop icon either: only the
+ * Web tab opens it (web_navigate_ex), with suite_set_active_module. */
+#define SUITE_ID_DOCUMENT     152
 
 /* Amendment 4: drag-resize gate. The shell sets a flag while the user
  * is in a continuous window-edge drag (WM_ENTERSIZEMOVE ..
@@ -178,6 +199,20 @@ void arpamail_module_deactivate(HWND content);
 void arpamail_module_resize(HWND content, int w, int h);
 BOOL arpamail_module_on_command(HWND content, WPARAM wParam, LPARAM lParam);
 BOOL arpamail_module_has_unsaved(void);
+
+/* The Dictionary tab (Navigator 2.1, 2026-12-06): dict_module.c. */
+void dict_module_activate(HWND content);
+void dict_module_deactivate(HWND content);
+void dict_module_resize(HWND content, int w, int h);
+BOOL dict_module_on_command(HWND content, WPARAM wParam, LPARAM lParam);
+BOOL dict_module_has_unsaved(void);
+
+/* The Gemini tab (Navigator 2.1, 2026-11-30): gemini_module.c. */
+void gemini_module_activate(HWND content);
+void gemini_module_deactivate(HWND content);
+void gemini_module_resize(HWND content, int w, int h);
+BOOL gemini_module_on_command(HWND content, WPARAM wParam, LPARAM lParam);
+BOOL gemini_module_has_unsaved(void);
 
 void web_module_activate(HWND content);
 void web_module_deactivate(HWND content);

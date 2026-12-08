@@ -24,6 +24,9 @@ Short for coder-decoder: the method used to turn sound into data and back. CU-Se
 @popup gl_cuseeme | CU-SeeMe
 A program written at Cornell University in 1992 to send live video and sound over the Internet. A reflector passes one sender's picture and sound on to many viewers.
 
+@popup gl_dict | DICT
+The Dictionary Server Protocol (RFC 2229, 1997). You send a word to a dictionary server, and it answers with the definitions from each dictionary it keeps. DICT uses port 2628.
+
 @popup gl_dns | DNS name
 The name of a computer on the Internet, such as news.teletext.ca. The Domain Name System turns the name into the computer's numeric address.
 
@@ -38,6 +41,9 @@ The File Transfer Protocol, one of the oldest Internet services, used to list th
 
 @popup gl_ftpmail | FTP-Mail
 Electronic mail sent with the MAIL command of the File Transfer Protocol, as on the ARPANET before mail had a protocol of its own (RFC 765).
+
+@popup gl_gemini | Gemini
+A small Internet protocol begun in 2019, between Gopher and the Web. Its sites, called capsules, hold pages of plain text with links. Every connection is encrypted. Gemini uses port 1965.
 
 @popup gl_gopher | Gopher
 A menu-based way of publishing documents on the Internet, created at the University of Minnesota in 1991 (RFC 1436). Each menu item leads to another menu, a document, a search or a file.
@@ -95,6 +101,9 @@ In Gopher+, one of the formats in which an item can be sent, such as plain text,
 
 @popup gl_wais | WAIS
 Wide Area Information Servers, developed from 1989 by Thinking Machines, Apple Computer and Dow Jones. You send words to a WAIS server and it returns the documents of a database ranked by how well they match.
+
+@popup gl_webster | webster
+An early protocol for looking a word up in a dictionary kept on a server. It offers one dictionary and, at some sites, a thesaurus. DICT followed it in 1997. Webster uses port 2627.
 
 @popup gl_z3950 | Z39.50-1988
 The American national standard for information retrieval, which WAIS used to carry its searches. Navigator speaks Z39.50-1988 (Version 1), the version of the original WAIS servers.

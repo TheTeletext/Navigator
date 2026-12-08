@@ -2,3 +2,10 @@
 # byte for byte (RCDATA 401/402), ASCII with CRLF, exactly as printed.
 # Store them as-is so no clone's line-ending settings can change them.
 assets/basic/*.BAS -text
+
+# Vendored sources and licences, stored byte for byte as their authors ship
+# them, so no clone's line-ending settings can change them or the two build scripts.
+licenses/LICENSE.webview2-sdk.txt -text
+licenses/NOTICE.webview2-sdk.txt -text
+third_party/mupdf/** -text
+third_party/djvulibre/** -text

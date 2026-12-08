@@ -118,6 +118,8 @@
       <ComponentGroupRef Id="NabuFiles" />
       <ComponentGroupRef Id="DocFiles" />
       <ComponentGroupRef Id="HelpFiles" />
+      <ComponentGroupRef Id="NewspaperFiles" />
+      <ComponentGroupRef Id="DocumentFiles" />
 <?if $(NavFlash) = "1" ?>
       <ComponentGroupRef Id="FlashFiles" />
 <?endif?>
@@ -226,6 +228,58 @@
         <RegistryValue Root="HKLM"
                        Key="SOFTWARE\The Teletext\Teletext Navigator"
                        Name="ManualShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <!--
+      The Newspaper module (docs/2026-12-05_Navigator_Newspaper_Module.md):
+      WebView2Loader.dll beside the exe, loaded at run time by
+      src/webview2_host_service.c (1.0.4022.49, byte-identical to the x64
+      loader in Microsoft's Microsoft.Web.WebView2 1.0.4022.49 NuGet
+      package), and that SDK's licence and notice texts. Two NEW components
+      with FRESH GUIDs (N1's of 2026-11-21 never shipped and is not reused);
+      no existing component was touched. The WebView2 RUNTIME is not
+      shipped: it is Windows' own (in-box on Windows 11, Evergreen); without
+      it only the Newspaper is affected and says so.
+    -->
+    <ComponentGroup Id="NewspaperFiles">
+      <Component Id="WebView2Loader" Directory="INSTALLFOLDER"
+                 Guid="C1885CCB-0BF6-4241-AF2C-D009F18A78D2">
+        <File Id="WebView2LoaderDll" Name="WebView2Loader.dll"
+              Source="$(PayloadDir)\WebView2Loader.dll" KeyPath="yes" />
+      </Component>
+      <Component Id="WebView2LicenseTexts" Directory="LICENSESFOLDER"
+                 Guid="0EA642B4-304F-4EE0-9B71-9CEB6FA9EC12">
+        <File Id="LicWebView2Sdk"    Name="LICENSE.webview2-sdk.txt" Source="$(PayloadDir)\LICENSES\LICENSE.webview2-sdk.txt" KeyPath="yes" />
+        <File Id="NoticeWebView2Sdk" Name="NOTICE.webview2-sdk.txt"  Source="$(PayloadDir)\LICENSES\NOTICE.webview2-sdk.txt" />
+      </Component>
+    </ComponentGroup>
+
+    <!--
+      The Document viewer (docs/2026-12-06_Document_Viewer_B4.md). No program
+      file: the sandboxed render helper is TeletextNavigator.exe itself. Only
+      the licence texts of MuPDF, DjVuLibre and what they bring
+      (tools\make_document_licences.py), in a component of their own:
+      LicenseTexts' file list never changes across upgrades.
+    -->
+    <ComponentGroup Id="DocumentFiles">
+      <Component Id="DocumentLicenseTexts" Directory="LICENSESFOLDER"
+                 Guid="AE615541-D2B0-40CE-A709-7B7FD9BE521E">
+        <File Id="LicMuPdf" Name="LICENSE.mupdf.txt" Source="$(PayloadDir)\LICENSES\LICENSE.mupdf.txt" KeyPath="yes" />
+        <File Id="ChgMuPdf" Name="CHANGES.mupdf.txt" Source="$(PayloadDir)\LICENSES\CHANGES.mupdf.txt" />
+        <File Id="LicMuPdfPortions" Name="LICENSE.mupdf-portions.txt" Source="$(PayloadDir)\LICENSES\LICENSE.mupdf-portions.txt" />
+        <File Id="LicFreeType" Name="LICENSE.freetype.txt" Source="$(PayloadDir)\LICENSES\LICENSE.freetype.txt" />
+        <File Id="LicLibjpeg" Name="LICENSE.libjpeg.txt" Source="$(PayloadDir)\LICENSES\LICENSE.libjpeg.txt" />
+        <File Id="LicLcms2" Name="LICENSE.lcms2.txt" Source="$(PayloadDir)\LICENSES\LICENSE.lcms2.txt" />
+        <File Id="LicOpenJpeg" Name="LICENSE.openjpeg.txt" Source="$(PayloadDir)\LICENSES\LICENSE.openjpeg.txt" />
+        <File Id="LicZlib" Name="LICENSE.zlib.txt" Source="$(PayloadDir)\LICENSES\LICENSE.zlib.txt" />
+        <File Id="LicJbig2dec" Name="LICENSE.jbig2dec.txt" Source="$(PayloadDir)\LICENSES\LICENSE.jbig2dec.txt" />
+        <File Id="LicUrwFonts" Name="LICENSE.urw-fonts.txt" Source="$(PayloadDir)\LICENSES\LICENSE.urw-fonts.txt" />
+        <File Id="LicDroidFont" Name="LICENSE.droid-font.txt" Source="$(PayloadDir)\LICENSES\LICENSE.droid-font.txt" />
+        <File Id="LicAdobeCmaps" Name="LICENSE.adobe-cmaps.txt" Source="$(PayloadDir)\LICENSES\LICENSE.adobe-cmaps.txt" />
+        <File Id="LicDjvuLibre" Name="LICENSE.djvulibre.txt" Source="$(PayloadDir)\LICENSES\LICENSE.djvulibre.txt" />
+        <File Id="ChgDjvuLibre" Name="CHANGES.djvulibre.txt" Source="$(PayloadDir)\LICENSES\CHANGES.djvulibre.txt" />
+        <File Id="LicMingwW64" Name="LICENSE.mingw-w64.txt" Source="$(PayloadDir)\LICENSES\LICENSE.mingw-w64.txt" />
       </Component>
     </ComponentGroup>
 

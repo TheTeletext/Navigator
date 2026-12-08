@@ -19,7 +19,7 @@
 {{gl_qotd|QOTD}}, the Quote of the Day (RFC 865, 1983), is the smallest service of all: opening a connection to port 17 is the request, and the reply is the whole message. The Teletext's sends a rotating "News of the Day": one headline summary and a Montreal weather line, with public alerts added when they are in force.
 
 = The Terminal in Navigator
-The Terminal is a text terminal with a small command prompt of its own. From it you can open a Telnet session, ask a Finger server for a bulletin, or read a QOTD message. Five buttons above it type the commands for The Teletext's services: **Telnet**, **Finger News**, **Finger Weather**, **QOTD** and **Archie** (the Archie server's own console). The terminal shows amber text on a black screen, and understands the {{gl_vt220|VT220}} control sequences.
+The Terminal is a text terminal with a small command prompt of its own. From it you can open a Telnet session, ask a Finger server for a bulletin, or read a QOTD message. Six buttons above it type the commands for The Teletext's services: **Telnet**, **Finger News**, **Finger Weather**, **QOTD**, **Archie** (the Archie server's own console) and **Dictionary**. The terminal shows amber text on a black screen, and understands the {{gl_vt220|VT220}} control sequences.
 
 - [[term_connect|Connecting from the Terminal]]
 - [[term_commands|Terminal Commands]]
@@ -37,6 +37,8 @@ Click a button at the top of the Terminal. Navigator types its command at the $ 
 - **QOTD**: nc qotd.teletext.ca 17, the news of the day.
 - **Archie**: telnet archie.teletext.ca:2323, the Archie server's own console.
 
+**Dictionary** types dict and a space, and waits: type the word you want and press ENTER.
+
 If you press a key during that second, the automatic ENTER is cancelled, so you can change the command first.
 
 = By typing a command
@@ -52,7 +54,7 @@ The Terminal has no Disconnect button. End the session the way the remote servic
 
 The session stays open if you choose another service.
 
-@topic term_commands | Terminal Commands | Terminal;commands;telnet command;finger command;nc command;help;clear;exit | term
+@topic term_commands | Terminal Commands | Terminal;commands;telnet command;finger command;nc command;dict command;help;clear;exit | term
 Type these at the $ prompt:
 
 > telnet host
@@ -67,6 +69,14 @@ Asks the Finger server on the host (port 79) about the name, and prints its answ
 > nc host port
 
 Opens a connection to the port and prints whatever the service sends, until it closes. Use it for QOTD (port 17).
+
+> dict word
+> dict word dictionary
+> dict "two words"
+
+Looks the word up at The Teletext Dictionary Service, dict.teletext.ca, and prints what each dictionary says under its name, or "No match". To ask only one, add its short name: gcide (Webster), wn (WordNet), foldoc (computing), jargon, devil, fd-eng-fra or fd-fra-eng (French), or moby-thesaurus (synonyms). CTRL+C gives up the search.
+
+The Terminal shows plain letters only: accents are dropped, and pronunciations in phonetic letters are left out. For the same reason a search without a dictionary name passes over the two Greek dictionaries. You can ask for them by name, fd-eng-ell or fd-ell-eng, but their Greek letters appear as question marks. To read Greek, use the [[dict_overview|Dictionary]] service, which shows every letter.
 
 > clear
 
@@ -84,12 +94,33 @@ Closes the active connection.
 = The Archie console
 After telnet archie.teletext.ca:2323, the Archie server shows its own archie> prompt. Its commands include find (a substring search), exact (an exact file name), prog, help and quit. For a graphical search use the [[archie_overview|Archie]] service.
 
-@topic term_settings | Terminal Settings | Terminal;settings;font;colours;screen size | term
-The Terminal has no settings, and remembers nothing after Navigator closes.
+= Speaking to the dictionary yourself
+After telnet dict.teletext.ca:2628, you can type the commands of the {{gl_dict|DICT}} protocol, such as SHOW DB, DEFINE * gopher and QUIT. Type with care: the server does not understand BACKSPACE.
+
+@topic term_settings | Terminal Settings | Terminal;settings;scrollback;throttle;modem speed;baud rate;font;colours;screen size | term
+Choose **Terminal** from the Settings menu.
+
+- **Enable scrollback** keeps the last 1000 lines, with a scroll bar to move through them. Without it the Terminal is a glass teletype: what leaves the top of the screen is gone.
+- **Throttle output (modem speed)** shows everything the Terminal receives at the speed of a modem, so that you can read along: Telnet, Finger, QOTD, Archie and the dictionary. What you type is sent at once, whatever the speed.
+- **Baud rate** is that speed, from 110 to 56k. At 1200, a full screen takes about 16 seconds; at 9600, about two.
+
+Both are on, at 1200 baud, until you change them. A change takes effect at the next command.
+
+Navigator remembers these settings. It does not keep the text on the screen after it closes.
 
 The screen is at least 80 columns by 24 rows and grows with the window. The text is drawn in Cascadia Mono, or Consolas if Cascadia Mono is not installed, at the largest size that fits. To the remote computer, the Terminal always reports a VT220 of 80 columns by 24 rows.
 
-@topic term_usage | Using the Terminal | Terminal;keyboard;scrolling;copying text;pasting;mouse wheel | term
+@topic term_usage | Using the Terminal | Terminal;keyboard;scrolling;scroll bar;HOLD key;PAUSE key;SCROLL LOCK key;pausing;CTRL+S;CTRL+Q;END key;copying text;pasting;mouse wheel | term
+= Reading a long answer
+Text appears at the speed of a modem. While it does, in every service:
+
+- Choose **HOLD**, below the screen, to stop the text where it is. The red lamp in the key is lit while the screen is held. Choose HOLD again to go on. The PAUSE and SCROLL LOCK keys work as HOLD does; so do CTRL+S, to hold, and CTRL+Q, to go on.
+- Press END to see the rest at once.
+- Press CTRL+C to give up the rest of an answer. In a Telnet session CTRL+C goes to the remote computer.
+- Scroll up to read again what has passed. The text stays where you are reading while more arrives below.
+
+To change the speed, or turn it off, see [[term_settings|Terminal Settings]].
+
 = At the $ prompt
 - ENTER runs the command. BACKSPACE deletes the character before the cursor.
 - LEFT ARROW and RIGHT ARROW move in the line; HOME and END go to its ends.
@@ -101,13 +132,18 @@ The prompt keeps no history of commands.
 
 = In a Telnet session
 - What you type is sent to the remote computer. ENTER sends a carriage return and line feed; BACKSPACE sends DEL.
-- The arrow keys, HOME, END, PAGE UP and PAGE DOWN send the VT220 keys, for the remote program to use.
+- The arrow keys, HOME, PAGE UP and PAGE DOWN, and END when the screen is complete, send the VT220 keys, for the remote program to use.
 - CTRL+C (with no text selected) sends CTRL+C.
-- The mouse wheel sends UP ARROW or DOWN ARROW three times a notch, which moves through most menus.
+- SHIFT+PAGE UP, SHIFT+PAGE DOWN and the scroll bar move through earlier lines and send nothing.
+- The mouse wheel moves through earlier lines too. Where there are none to move to, it sends UP ARROW or DOWN ARROW three times a notch, which scrolls the pages of many services.
+- END shows the rest of a screen that is still being drawn; otherwise it is sent.
+- While you HOLD the screen, what you type is still sent. The remote computer does not know that you are holding, and may end a session that stays quiet: The Teletext's does after ten minutes.
 - Characters outside plain ASCII are not sent.
 
 = Scrolling back
-The Terminal keeps the last 1000 lines. When you are not in a Telnet session, PAGE UP, PAGE DOWN and the mouse wheel scroll back through them. New text returns you to the bottom.
+The Terminal keeps the last 1000 lines. Move through them with the scroll bar, the mouse wheel, or PAGE UP and PAGE DOWN; in a Telnet session, hold down SHIFT with PAGE UP and PAGE DOWN. Typing, or a new command, returns you to the bottom.
+
+Many Telnet services clear the screen for each page. Pages they have cleared are not kept.
 
 = Copying and pasting
 - Drag across text to select it. CTRL+A selects everything.
@@ -123,7 +159,7 @@ The Terminal understands the VT220 sequences that clear the screen, move the cur
 The prompt knows only the commands in [[term_commands|Terminal Commands]]. Type help to list them.
 
 = "usage:" followed by a command
-The command needs more: for example telnet needs a host, finger needs name@host, and nc needs a host and a port.
+The command needs more: for example telnet needs a host, finger needs name@host, nc needs a host and a port, and dict needs a word.
 
 = "nc: invalid port"
 Ports run from 1 to 65535.
@@ -156,7 +192,7 @@ The GW-BASIC service runs Microsoft GW-BASIC on a PC built into Navigator: an 80
 - [[gwb_trouble|GW-BASIC Troubleshooting]]
 
 @topic gwb_connect | Starting GW-BASIC | GW-BASIC;starting;Restart;SYSTEM | gwb
-GW-BASIC has nothing to connect to. It starts when you choose its button, and shows its Ok prompt.
+GW-BASIC has nothing to connect to. Open it from the GW-BASIC icon on the [[home_overview|Active Desktop]]; it starts, and shows its Ok prompt. It has no button on the ribbon. To leave it, choose START or any service.
 
 - **Restart** starts GW-BASIC again. The program in memory is lost; saved files are not touched.
 - The SYSTEM command ends GW-BASIC. Press any key in the screen to start it again.

@@ -1,5 +1,5 @@
-TELETEXT NAVIGATOR 2.0
-The Teletext, November 2026
+TELETEXT NAVIGATOR 2.5
+The Teletext, December 2026
 
 Teletext Navigator is the retro internet client of The Teletext
 (http://www.teletext.ca): one Windows app with a client for each of
@@ -18,10 +18,11 @@ in the 1980s and 1990s.
                naplps.teletext.ca)
   Web          a Web 1.0 browser built on W3C libwww
                (http://www.teletext.ca)
-  Gopher       Gopher, RFC 1436 (gopher.teletext.ca)
-  ARPANET      FTP-Mail, RFC 765/691 (arpanet.teletext.ca)
+  Gopher       Gopher, RFC 1436, and Gopher+ (gopher.teletext.ca)
+  Gemini       the small Internet of 2019 (gemini.teletext.ca)
   WAIS         WAIS search over Z39.50-1988 via freeWAIS-sf
-               (wais.teletext.ca)
+               (wais.teletext.ca: Wikipedia, CIA World Factbook,
+               World News, The Teletext)
   Archie       Archie search of the anonymous FTP archive over
                the original Prospero/ARDP protocol
                (archie.teletext.ca)
@@ -33,6 +34,14 @@ in the 1980s and 1990s.
                (cu-seeme.teletext.ca)
   Terminal     a VT220 Telnet terminal with Finger and QOTD
                shortcuts (telnet.teletext.ca)
+  Dictionary   nine dictionaries by the DICT protocol, RFC 2229
+               (dict.teletext.ca), and the Webster of 1913 by
+               the older Webster protocol (webster.teletext.ca)
+
+Three more open from their icons on the Active Desktop:
+
+  ARPANET      FTP-Mail, RFC 765/691 (arpanet.teletext.ca)
+  Newspaper    The Teletext itself, page by page
   GW-BASIC     Microsoft's own GW-BASIC, running inside the app
 
 Every tab starts on its teletext.ca address.
@@ -77,30 +86,78 @@ too, and the FTP tab starts there). Its Site list also names 13
 other boards, run by their own sysops; choosing one fills in Host
 and Port, and Connect calls it.
 
-The GW-BASIC tab runs Microsoft's 1983 GW-BASIC source (MIT),
+The Newspaper shows The Teletext as a newspaper. The newest edition
+opens first; Back Issues lays out the covers of recent ones. Save
+an issue as a PDF file, or print it.
+
+A link to a PDF or DjVu document in the Web tab opens the document
+in the window, to read, save or print. MuPDF and DjVuLibre draw it,
+in a separate process that has no access to the network or to your
+files.
+
+The Gemini tab reads capsules, as Gemini sites are called: text,
+links, and nothing else. Every connection is encrypted. Navigator
+records each capsule's certificate on the first visit, and can make
+you a pseudonym for the capsules that ask who you are.
+
+The Terminal tab shows what it receives at the speed of a modem,
+from 110 baud to 56k, or at full speed: Settings, Terminal. HOLD, a
+key with a red lamp, stops the text while you read; the Pause key
+does the same.
+
+The Dictionary tab looks words up in the nine dictionaries of The
+Teletext Dictionary Service: Webster's of 1913 with later
+additions, WordNet, the Free On-line Dictionary of Computing, the
+Jargon File, The Devil's Dictionary, and French and Greek both
+ways. The synonyms of Moby Thesaurus II follow the definitions,
+or can be had alone by choosing it in the Dictionary list. The
+Site list adds six public servers, with Russian, Ukrainian,
+Chinese and Japanese among their languages. Connect, then type a
+word; it stays in its box when you disconnect, ready for the next
+server.
+Cross-references are links, and a misspelled word brings the
+nearest ones. In the Terminal, type dict and a word.
+
+Choose Webster in its Protocol list for the service that came
+before DICT: one dictionary, Webster's Revised Unabridged of 1913,
+at webster.teletext.ca, port 2627. Define a word, complete it,
+list its endings, check its spelling, or find words by pattern.
+Turn on Thesaurus for synonyms, from Moby Thesaurus II by Grady
+Ward.
+
+GW-BASIC runs Microsoft's 1983 GW-BASIC source (MIT),
 built by T. K. Chia's project, unmodified on a small IBM PC inside
 the app (the libx86emu x86 core). LOAD and SAVE use the Teletext
 BASIC folder in your Documents, which comes with two type-in
 listings (LOAD "RETRO649" and LOAD "DIALUP"). Ctrl+V types in a
 listing copied from the web.
 
-NEW IN 2.0
+NEW IN 2.5
 
-New in 2.0: START opens the Active Desktop: an icon for every
-service, the Channel Bar with four Active Channels, The Teletext's
-first, and the World News Ticker, a new world news story every 15
-seconds from independent publishers, each credited to its source;
-click it to read the whole article. The Canada News Ticker and maps
-of Montreal's weather and traffic are ready in Customize My
-Desktop. A channel's logo gleams when it has new content, and it
-opens in the Web service beside a Channels pane. The Web service
-fills in and sends forms, shows pages in other languages and
-scripts, such as Japanese, Chinese and Greek, and draws a page's
-text first, then its pictures one by one. The Gopher service
-browses one menu at a time, as the clients of the period did, and
-speaks Gopher+: attributes, alternative views and forms. Site lists
-in the BBS, Videotex, Web, Gopher, FTP, Newsgroups and IRC services
-fill in well-known servers for you.
+The Newspaper, from its icon on the Active Desktop, opens The
+Teletext itself: the newest edition, page by page, with its back
+issues.
+
+PDF and DjVu documents on the Web open in the window, to read, save
+and print.
+
+Gemini is here, the small Internet of 2019, with The Teletext's own
+capsule to start from.
+
+The Dictionary looks words up in nine dictionaries over DICT, from
+Webster's and WordNet to the hackers' own Jargon File, with French
+and Greek both ways.
+
+Webster is back: the dictionary protocol of the 1980s answers again
+on port 2627, with the Webster of 1913 and a thesaurus of 30,000
+words.
+
+The Terminal shows what arrives at the speed of a modem, 1200 baud
+unless you choose another, and a HOLD key with a red lamp stops the
+text while you read.
+
+WAIS searches four sources, Wikipedia and the CIA World Factbook
+among them, and lights lamps for the best matches.
 
 HELP AND THE MANUAL
 
@@ -114,7 +171,7 @@ Compiler of the period: a page for every tab and service, with
 Search, Back, History and the glossary. Help, How to Use Help
 explains the viewer itself.
 
-The Teletext Navigator User's Guide, a 91-page PDF, installs
+The Teletext Navigator User's Guide, a 119-page PDF, installs
 beside the app; the Start Menu entry "Teletext Navigator Manual"
 opens it.
 
@@ -122,11 +179,13 @@ REQUIREMENTS
 
 Tested on 64-bit Windows 10 22H2 and later, including Windows 11.
 Earlier versions are untested. A screen of at least 1280 by 960
-pixels. Nothing else to install.
+pixels. The Newspaper uses the Microsoft Edge WebView2 Runtime,
+part of Windows 11 and of most Windows 10 computers. Nothing else
+to install.
 
 INSTALL
 
-Run the installer, Teletext_Navigator_2.0.0.msi. It installs to
+Run the installer, Teletext_Navigator_2.5.0.msi. It installs to
 Program Files\Teletext Navigator for all users and adds a Start
 Menu entry; the desktop shortcut is optional and can be turned off
 during setup. Uninstall from Settings, Apps and features.
@@ -149,10 +208,12 @@ The complete Corresponding Source is at
 
   https://github.com/TheTeletext/Navigator
 
-Build it with build_x64.bat under MSYS2 UCRT64, and the installer
-with installer\build_navigator_msi.bat (it takes the help viewer
-from a checkout of github.com/TheTeletext/WinHelp beside this one,
-or WINHELP_DIR). The GW-BASIC interpreter
+Build it under MSYS2 UCRT64: first the two document libraries
+(third_party/mupdf/nav_build_mupdf.sh and
+third_party/djvulibre/nav_build_djvulibre.sh), then build_x64.bat,
+then the installer with installer\build_navigator_msi.bat (it takes
+the help viewer from a checkout of github.com/TheTeletext/WinHelp
+beside this one, or WINHELP_DIR). The GW-BASIC interpreter
 the app embeds is built from firmware/gwbasic/ by mgt_build.sh
 under the MSYS2 POSIX shell, and is checked against upstream's own
 release.

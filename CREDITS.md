@@ -43,6 +43,60 @@ protocol rather than reusing any part of the original implementation.
 Author of the Prospero file system and of ARDP, the reliable datagram protocol
 that carries an Archie query
 
+### DICT and the dictionaries
+
+**Rickard E. Faith**, University of North Carolina at Chapel Hill, and
+**Bret Martin**, Miranda Productions
+Authors of the Dictionary Server Protocol, RFC 2229, 1997
+
+**Rickard E. Faith and Aleksey Cheusov**
+Authors of dictd, the server of The Teletext Dictionary Service (GPL). It runs
+on the server; no code of it is in Navigator
+
+The dictionaries are on the server, not in Navigator. Navigator shows their
+text as it is sent, each under its own title:
+
+- **GCIDE**, the GNU version of the Collaborative International Dictionary of
+  English, from Webster's Revised Unabridged Dictionary (G. & C. Merriam Co.,
+  1913, edited by Noah Porter) with additions by volunteers (GPL 2 or later)
+- **WordNet 3.0**, Copyright 2006 by Princeton University. All rights reserved.
+  Provided under the WordNet licence
+- **The Free On-line Dictionary of Computing**, http://www.foldoc.org/, Editor
+  Denis Howe (GNU Free Documentation License 1.1 or later)
+- **The Jargon File**, version 4.4.7, 29 Dec 2003 (public domain)
+- **The Devil's Dictionary**, Ambrose Bierce, in the Internet Wiretap edition
+  of 1993 (public domain)
+- **FreeDict**, the English-French and French-English dictionaries,
+  https://freedict.org/, the FreeDict contributors (GPL 2 or later)
+- **FreeDict**, the English-Greek dictionary, version 0.1.1, from the XDXF
+  project's English-Greek dictionary, converted by Piotr Bański; the FreeDict
+  contributors (GPL 2 or later)
+- **FreeDict and WikDict**, the Greek-English dictionary, version 2024.10.10,
+  the FreeDict contributors (Creative Commons Attribution-ShareAlike 3.0)
+- **Moby Thesaurus II**, Grady Ward (public domain by the author's grant,
+  January 2001), from Project Gutenberg eBook #3202,
+  https://www.gutenberg.org/ebooks/3202
+
+Navigator's DICT client is original code, written from RFC 2229.
+
+### Webster
+
+The webster protocol, on port 2627, served readers of the network before DICT:
+one dictionary to a server, with a thesaurus at some sites.
+
+The dictionary at webster.teletext.ca is **Webster's Revised Unabridged
+Dictionary**, 1913 (G. & C. Merriam Co., edited by Noah Porter), from the text of
+Project Gutenberg eBook #29765, https://www.gutenberg.org/ebooks/29765, prepared
+by Graham Lawrence (public domain in the United States).
+
+Its thesaurus is **Moby Thesaurus II**, by **Grady Ward**: "Public Domain material
+by grant from the author, January, 2001". The text is that of Project Gutenberg
+eBook #3202, https://www.gutenberg.org/ebooks/3202.
+
+Both are on the server, not in Navigator.
+
+Navigator's Webster client and The Teletext's Webster server are original code.
+
 ### Archie clients used as parser authorities
 
 **George Ferguson**, author of **xarchie**, the X11 Archie client
@@ -69,6 +123,13 @@ Authors of freeWAIS-sf, the code this client's Z39.50-1988 layer is built from
 and Bob Alberti**, University of Minnesota
 Authors of the Internet Gopher Protocol, RFC 1436, March 1993. Gopher was
 created at Minnesota in 1991 by the team McCahill led.
+
+### Gemini
+
+**Solderpunk**
+Began the Gemini protocol and its text format, gemtext, in June 2019. The
+specification, worked out with the readers of Geminispace, is at
+geminiprotocol.net.
 
 ### Electronic mail and ARPANET FTP-Mail
 
@@ -270,12 +331,19 @@ with the Z80, TMS9918 and AY-3-8910 cores it carries, and boots the machine
 on MGT IPL, Navigator's fork of OpenNabu IPL (MIT). Those are compiled into
 Navigator itself rather than launched beside it.
 
-The GW-BASIC tab runs Microsoft's own GW-BASIC (the 1983 source Microsoft
+GW-BASIC is Microsoft's own GW-BASIC (the 1983 source Microsoft
 released under MIT in 2020), as completed and built by T. K. Chia with OEM
 modules by Diomidis Spinellis, S. Gros and T. K. Chia (MIT). The interpreter
 is embedded unmodified and runs on libx86emu (SciTech Software, David
 Mosberger-Tang, Egbert Eich and SUSE; X11-style licence), compiled into the
 Navigator. Its screen font is "Modern DOS" by Jayvee Enaguas (CC0).
+
+PDF and DjVu documents are drawn by MuPDF (Artifex Software, AGPL v3 or later)
+and DjVuLibre (Leon Bottou, Yann Le Cun, AT&T and LizardTech, GPL v2 or later),
+both modified for Navigator and compiled into it, with FreeType, Little CMS,
+OpenJPEG, zlib, jbig2dec and the Independent JPEG Group's software. They run in
+a separate process that has no network access. The fonts for documents without
+their own are (URW)++'s base fonts and Droid Sans Fallback.
 
 The NAPLPS (videotex) tab contains NO third-party code at all. Its decoder
 and raster are clean-room from ANSI X3.110-1983 / CSA T500-1983, its 5x7

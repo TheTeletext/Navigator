@@ -321,10 +321,12 @@ static void gopher_wirelog(const char *kind, const char *host, int port,
     fclose(f);
 }
 
+static int gplus_dot_done(const char *body, size_t n);
+
 int gopher_fetch_sync(const char *host, int port,
                       const char *selector,
                       GopherFetchKind kind,
-                      char **out_bytes, size_t *out_size)
+                      char **out_bytes, size_t *out_size, int *out_broken)
 {
     SOCKET  s;
     char    err[256];
@@ -337,7 +339,7 @@ int gopher_fetch_sync(const char *host, int port,
     size_t  sel_len, req_len;
     int     sent;
 
-    if (!host || port <= 0 || !out_bytes || !out_size) return 1;
+    if (!host || port <= 0 || !out_bytes || !out_size || !out_broken) return 1;
     if (!selector) selector = "";
 
     if (gopher_cancelled()) return GOPHER_ERR_CANCELLED;
@@ -386,8 +388,11 @@ int gopher_fetch_sync(const char *host, int port,
     }
     gopher_sock_close(s);
     if (gopher_cancelled()) { free(buf); return GOPHER_ERR_CANCELLED; }
+    if (n < 0 && len == 0) { free(buf); return GOPHER_ERR_LOST; }
+    *out_broken = n < 0;
 
     if (kind == GOPHER_KIND_MENU || kind == GOPHER_KIND_TEXT) {
+        if (gplus_dot_done(buf, len)) *out_broken = 0;
         len = gopher_undot_inplace(buf, len);
     }
 
@@ -525,11 +530,14 @@ int gopher_fetch_plus(const char *host, int port,
     }
     gopher_sock_close(s);
     if (gopher_cancelled()) { free(buf); return GOPHER_ERR_CANCELLED; }
+    if (n < 0 && len == 0) { free(buf); return GOPHER_ERR_LOST; }
+    hdr->broken = n < 0;
     if (hlen < 0) hlen = gplus_header_len(buf, len, &status, &token);
     if (hlen < 0) hlen = 0;           /* too short to hold a header: plain */
 
     if (hlen == 0) {
         hdr->status = GPLUS_HDR_NONE;
+        if (text_body && gplus_dot_done(buf, len)) hdr->broken = 0;
         if (text_body) len = gopher_undot_inplace(buf, len);
     } else {
         size_t body = len - (size_t)hlen;
@@ -548,4 +556,69 @@ int gopher_fetch_plus(const char *host, int port,
     *out_bytes = buf;
     *out_size  = len;
     return 0;
+}
+
+/* ---------- is a picture all there? (2026-12-07) ---------- */
+
+/* The blocks of a GIF in turn, to the trailer. The last byte alone would not
+ * do: one cut in 256 happens to end on a 3B of the picture's own data. */
+static int gif_whole(const unsigned char *b, size_t n)
+{
+    size_t p = 13;
+    if (n < p) return 0;
+    if (b[10] & 0x80) p += (size_t)3 << ((b[10] & 7) + 1);
+    while (p < n) {
+        if (b[p] == 0x3B) return 1;
+        if (b[p] == 0x21) {
+            p += 2;                                  /* extension, its label */
+        } else if (b[p] == 0x2C) {
+            if (p + 10 > n) return 0;
+            p += 10 + ((b[p + 9] & 0x80) ? (size_t)3 << ((b[p + 9] & 7) + 1) : 0) + 1;
+        } else {
+            return -1;                               /* not a block: damaged, not short */
+        }
+        while (p < n && b[p]) p += (size_t)b[p] + 1; /* sub-blocks, then a zero */
+        p++;
+    }
+    return 0;
+}
+
+static int png_whole(const unsigned char *b, size_t n)
+{
+    size_t p = 8;
+    while (n >= 12 && p <= n - 12) {
+        size_t len = ((size_t)b[p] << 24) | ((size_t)b[p + 1] << 16) | ((size_t)b[p + 2] << 8) | b[p + 3];
+        if (len > n - 12 - p) return 0;
+        if (memcmp(b + p + 4, "IEND", 4) == 0) return 1;
+        p += len + 12;
+    }
+    return 0;
+}
+
+/* Segments to the first scan (a thumbnail with an EOI of its own sits inside
+ * one), then an EOI anywhere after it. */
+static int jpeg_whole(const unsigned char *b, size_t n)
+{
+    size_t p = 2;
+    while (p + 4 <= n) {
+        if (b[p] != 0xFF) return -1;
+        if (b[p + 1] == 0xFF) { p++; continue; }     /* fill byte */
+        if (b[p + 1] == 0xDA) {
+            for (p += 2; p + 1 < n; p++)
+                if (b[p] == 0xFF && b[p + 1] == 0xD9) return 1;
+            return 0;
+        }
+        p += 2 + (((size_t)b[p + 2] << 8) | b[p + 3]);
+    }
+    return 0;
+}
+
+int gopher_picture_whole(const char *bytes, size_t n)
+{
+    const unsigned char *b = (const unsigned char *)bytes;
+    if (!b) return -1;
+    if (n >= 6 && (memcmp(b, "GIF87a", 6) == 0 || memcmp(b, "GIF89a", 6) == 0)) return gif_whole(b, n);
+    if (n >= 8 && memcmp(b, "\x89PNG\r\n\x1a\n", 8) == 0) return png_whole(b, n);
+    if (n >= 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF) return jpeg_whole(b, n);
+    return -1;
 }

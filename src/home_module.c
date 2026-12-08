@@ -13,8 +13,10 @@
  *   - a navy #010180 backdrop with the "Active Desktop" wordmark (named
  *     "Teletext Desktop" until 2026-11-21, operator) at the
  *     bottom right, in the subdued serif of the period wallpaper;
- *   - the fifteen destinations as desktop icons (64 x 64: the ribbon's
- *     32 x 32 icons doubled, operator 2026-11-21), in ribbon order, in
+ *   - the destinations that have NO ribbon button as desktop icons (since
+ *     2026-12-06, operator; until then every destination had one): ARPANET
+ *     FTP-Mail and The Teletext Newspaper, 64 x 64 (the ribbon's 32 x 32
+ *     icons doubled, operator 2026-11-21), in
  *     columns from the top-left corner downward, white labels beneath; the
  *     period "web style": one click opens, the label underlines under the pointer,
  *     arrow keys move the focus, Enter or Space opens;
@@ -62,47 +64,33 @@
 #define HOME_PANEL_CLASS "TeletextNavigatorHome"
 
 /* ------------------------------------------------------------------ */
-/* The destinations (ribbon order), as the launcher had them.          */
+/* The destinations that have no ribbon button.                        */
 /* ------------------------------------------------------------------ */
 
 typedef struct {
     int         command_id;
     int         icon_id;
-    const char *title;
+    const char *title;       /* the label; '\n' breaks the line (draw_icons) */
     const char *line;        /* the icon's tooltip */
 } home_tile_t;
 
 static const home_tile_t g_tiles[] = {
-    { SUITE_ID_BTN_RIPSCRIP, IDB_W31_RIPSCRIP, "RIPscrip",
-      "A graphical bulletin board in RIPscrip 1.54" },
-    { SUITE_ID_BTN_BBS,      IDB_W31_BBS,      "BBS",
-      "The Teletext BBS: ANSI screens, files by Zmodem" },
-    { SUITE_ID_BTN_NABUNAT,  IDB_W31_NABU,     "NABU",
-      "The NABU Network, emulated or on a real NABU" },
-    { SUITE_ID_BTN_NAPLPS,   IDB_W31_VIDEOTEX, "Videotex",
-      "Minitel and NAPLPS videotex services" },
-    { SUITE_ID_BTN_WEB,      IDB_W31_WEB,      "Retro Web Browser",
-      "The World Wide Web as a 1990s browser saw it" },
-    { SUITE_ID_BTN_GOPHER,   IDB_W31_GOPHER,   "Gopher+",
-      "Menus and documents in Gopherspace" },
+    /* 2026-12-06 (operator, docs/2026-12-06_Navigator_Desktop_Icons_and_
+     * ARPANET_Submit.md): only the destinations the ribbon does not have
+     * (the desktop_only rows of suite_shell.c g_modules; the Document
+     * module has no icon by design). The fifteen icons that repeated a
+     * ribbon button are gone. A module that loses its ribbon button needs
+     * an icon here, or nothing opens it. */
     { SUITE_ID_BTN_ARPAMAIL, IDB_W31_ARPANET,  "ARPANET FTP-Mail",
       "Send network mail the FTP-Mail way" },
-    { SUITE_ID_BTN_WAIS,     IDB_W31_WAIS,     "WAIS",
-      "Full-text search over Z39.50-1988" },
-    { SUITE_ID_BTN_ARCHIE,   IDB_W31_ARCHIE,   "Archie",
-      "Find files in anonymous FTP archives" },
-    { SUITE_ID_BTN_FTP,      IDB_W31_FTP,      "FTP",
-      "Browse and download from anonymous FTP sites" },
-    { SUITE_ID_BTN_NEWSGROUPS, IDB_W31_NEWSGROUPS, "Newsgroups",
-      "Read Netnews groups (read-only)" },
-    { SUITE_ID_BTN_IRC,      IDB_W31_IRC,      "IRC",
-      "Follow the conversation on #retro" },
-    { SUITE_ID_BTN_CUSEEME,  IDB_W31_CUSEEME,  "CU-SeeMe Live TV",
-      "Live television over CU-SeeMe" },
-    { SUITE_ID_BTN_TELNET,   IDB_W31_TERMINAL, "Terminal",
-      "Telnet, Finger, QOTD and the Archie console" },
+    /* Two lines, broken exactly here; label and tooltip are the operator's
+     * wording (2026-12-06). */
+    { SUITE_ID_NEWSPAPER,    IDB_W31_NEWSPAPER, "The Teletext\nNewspaper",
+      "Read the latest edition of The Teletext newspaper" },
+    /* 2026-12-06 (operator): off the ribbon, where only Internet protocols
+     * live (docs/2026-12-06_DICT_Phase2_Navigator_Client.md). */
     { SUITE_ID_BTN_GWBASIC,  IDB_W31_GWBASIC,  "GW-BASIC",
-      "Microsoft GW-BASIC on a built-in PC" },
+      "Write and run programs in Microsoft GW-BASIC" },
 };
 #define N_TILES ((int)(sizeof g_tiles / sizeof g_tiles[0]))
 
@@ -131,6 +119,10 @@ static const home_tile_t g_tiles[] = {
  * ICON_GAP_Y_MAX; a desktop too short for ICONS_PER_COL cells falls back
  * to as many as fit, without gaps, so nothing is ever cut off. */
 #define ICONS_PER_COL    6
+/* The desktop items' default places (layout(), the clear area) were set
+ * beside a grid of 17 icons. They keep that room now that the grid has two
+ * (2026-12-06): the tickers and maps stay where they were. */
+#define ITEMS_BESIDE     17
 #define ICON_GAP_X       56
 #define ICON_GAP_Y_MAX   32
 #define DESK_LEFT        24                   /* the grid's origin */
@@ -551,7 +543,7 @@ static void layout(int w, int h)
          * columns; it steps left of the Channel Bar when the bar reaches
          * down into that corner. desktop_items.c aligns the item's bottom
          * right corner on clear.right / clear.bottom. */
-        int cols = (N_TILES + rows - 1) / rows;
+        int cols = (ITEMS_BESIDE + rows - 1) / rows;
         int bar_bottom = bar_shown() ? bar_outer().bottom : 0;     /* 2026-11-26 */
         RECT clear;
         clear.left = DESK_LEFT + (cols - 1) * g_pitch_x + CELL_W + 24;
@@ -1177,6 +1169,8 @@ static void open_channel(int i)
 
 static void activate(int hit)
 {
+    /* Every icon, the Newspaper's (SUITE_ID_NEWSPAPER, a desktop_only
+     * module like ARPANET) included, opens its module in place. */
     if (hit >= 0 && hit < N_TILES) {
         suite_set_active_module(g_tiles[hit].command_id);
     } else if (hit >= HIT_BAR && hit < HIT_BAR + g_bar_n) {

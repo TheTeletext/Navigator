@@ -7,9 +7,9 @@
 %map rip_trouble 204
 
 @topic home_overview | START: the Active Desktop | START;Home;Active Desktop;desktop;Channel Bar;Active Channel;gleam;new channel content;Update Now;Active Desktop item;News Ticker;World News Ticker;Canada News Ticker;World News;starting Navigator;choosing a service | home
-START, the first button on the ribbon, opens the Active Desktop, the service Navigator shows when it starts. Each of the other services has an icon on the desktop, in the order of the ribbon. Point at an icon to see what the service is.
+START, the first button on the ribbon, opens the Active Desktop, the service Navigator shows when it starts. It has an icon for each of the three services that have no button on the [[nav_ribbon|ribbon]]: ARPANET FTP-Mail, The Teletext Newspaper and GW-BASIC. Point at an icon to see what the service is.
 
-To open a service, click its icon once, or move to it with the arrow keys and press ENTER. Each icon does the same as the service's button on the [[nav_ribbon|ribbon]].
+To open one, click its icon once, or move to it with the arrow keys and press ENTER. The first opens [[arpa_overview|ARPANET]], the second [[newsp_overview|The Newspaper]], the third [[gwb_overview|GW-BASIC]]. To leave any of them, choose START or any service on the ribbon.
 
 The Channel Bar, on the right of the desktop when Navigator starts, shows the Active Channels you subscribe to. The Teletext is always first. To add a channel, click one of the dark gray spaces below it and type the channel's address, the address of its .cdf file. Click a channel to open it in the [[web_overview|Web]] service: its pages are listed in the Channels pane on the left, and the channel's own page opens on the right. The pane lists every channel you subscribe to, in the order of the Channel Bar. The open channel shows its logo with its pages below it; the others show their names. Point at a name to see that channel's logo, and click it to open that channel instead. Click the open channel's logo to go to its main page and close its list. Each page has its own small icon when the channel gives one, and a page icon when it does not. Click a page in the pane to open it; click the close box at the top of the pane to put it away. Point at a channel to read what it is about. To remove a channel you added, right-click it and choose Delete.
 

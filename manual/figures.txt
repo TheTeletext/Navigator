@@ -16,8 +16,10 @@ web_usage | web_flash | The Teletext's Flash animation, a Flash version 4 movie,
 web_usage | web_radio | The Radio page of The Teletext's web site, with its RealAudio link.
 web_usage | realaudio | Teletext Radio playing in RealPlayer, opened from the RealAudio link (its channel sidebar closed).
 gopher_usage | gopher | The Gopher service at gopher.teletext.ca.
+gemini_usage | gemini | The Teletext's capsule in the Gemini service.
+gemini_identities | gemini_settings | Gemini Settings: identities and recorded certificates.
 arpa_usage | arpanet | A message written in the ARPANET service, ready to send (this one was not sent).
-wais_usage | wais | A WAIS search of The Teletext's database for the word "montreal".
+wais_usage | wais | A WAIS search of Wikipedia for the word "montreal".
 wais_usage | wais_doc | A document read from the WAIS server.
 archie_usage | archie | The Archie service: the hosts, directories and files found for "pdf".
 ftp_usage | ftp | The FTP service connected to ftp.teletext.ca.
@@ -26,7 +28,15 @@ irc_usage | irc | The IRC service following #retro on irc.teletext.ca.
 cusm_usage | cuseeme | CU-SeeMe receiving Teletext TV from cu-seeme.teletext.ca.
 term_connect | terminal_finger | The Terminal after the Finger News button.
 term_usage | terminal_telnet | A Telnet session with telnet.teletext.ca.
+term_usage | terminal_hold | The HOLD key, its lamp lit: the text waits while you read.
+term_settings | terminal_settings | Terminal Settings.
+term_commands | terminal_dict | The dict command in the Terminal.
+dict_usage | dictionary | The Dictionary service with the word "chair", at dict.teletext.ca.
+webster_usage | dictionary_webster | The Webster of 1913 at webster.teletext.ca, with the cross-references of "gopher".
+webster_usage | dictionary_thesaurus | The thesaurus of the same service: the words related to "happy".
 gwb_usage | gwbasic | GW-BASIC running RETRO649.BAS.
+newsp_overview | newspaper | The Newspaper, open at the newest edition.
+doc_overview | document | The print edition of The Teletext, a PDF document of eight pages, opened from a link.
 intro_look | help_contents | Teletext Navigator Help at its Contents: a real WinHelp file in The Teletext WinHelp.
 helpuse_intro | help_f1_ftp | The Help topic opened by F1 in the FTP service.
 howto_search | help_search | The Search dialog box: the topics with the keyword "connecting".

@@ -34,6 +34,8 @@ typedef enum {
 
 #define GOPHER_TIMEOUT_SEC 15
 
+/* The connection was lost before anything arrived (2026-12-07). */
+#define GOPHER_ERR_LOST      5
 /* gopher_fetch_sync's return when Stop ended the fetch (2026-11-20). */
 #define GOPHER_ERR_CANCELLED 6
 
@@ -56,11 +58,22 @@ void gopher_fetch_cancel_reset(void);
  * bytes pass through verbatim.
  *
  * Note: per RFC 1436 the server may simply close the socket on a menu
- * if it forgets the lone "." terminator; we accept either. */
+ * if it forgets the lone "." terminator; we accept either.
+ *
+ * *out_broken (2026-12-07) is 1 when the connection did not end with an
+ * orderly close: a reset, another error, or the timeout. gopher.teletext.ca
+ * resets a reply it has to cut, so what arrived is then only a part. A menu
+ * or document whose "." line did arrive is whole, and is not marked. */
 int gopher_fetch_sync(const char *host, int port,
                       const char *selector,
                       GopherFetchKind kind,
-                      char **out_bytes, size_t *out_size);
+                      char **out_bytes, size_t *out_size, int *out_broken);
+
+/* Whether a picture's own format says it is all there: 1 whole, 0 cut short,
+ * -1 cannot tell (not a GIF, PNG or JPEG). Plain Gopher announces no length
+ * and many servers close normally after a cut, so the end marker is the only
+ * sign: the GIF trailer 3B, the PNG IEND chunk, the JPEG EOI marker. */
+int gopher_picture_whole(const char *bytes, size_t n);
 
 /* Bytes received so far by the running gopher_fetch_sync (reset at its
  * start), for the status bar: RFC 1436 carries no length, so a count is
@@ -84,6 +97,7 @@ typedef struct {
     int  status;             /* GPLUS_HDR_*                                   */
     long length;             /* the token: >= 0 exact count, -1 or -2         */
     int  short_body;         /* an exact count that was not reached           */
+    int  broken;             /* as gopher_fetch_sync's *out_broken            */
 } GopherPlusHeader;
 
 /* Send `request` (request_n bytes, already complete: the selector, TAB and

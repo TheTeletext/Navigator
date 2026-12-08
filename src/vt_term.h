@@ -79,6 +79,7 @@ typedef struct VTTerm {
     int       lines_capacity;       /* allocated row capacity */
 
     int       scroll_offset;        /* 0 = at bottom; positive = lines back */
+    unsigned long appended;         /* rows added at the bottom so far */
 
     VTParse   pstate;
     char      csi_buf[64];
@@ -135,6 +136,9 @@ void   vt_term_scroll_by(VTTerm *t, int lines);
 void   vt_term_scroll_to_bottom(VTTerm *t);
 int    vt_term_scrollback_count(const VTTerm *t);
 int    vt_term_scroll_offset(const VTTerm *t);
+/* Keep at most `max` rows above the screen from now on; older ones go at
+ * once. 0: none, a glass TTY. */
+void   vt_term_set_scrollback(VTTerm *t, int max);
 
 /* Returns a pointer to the row of `cols` Cells that should be drawn
  * at visible-row `row` (0..rows-1), honoring scroll_offset. May

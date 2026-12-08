@@ -89,6 +89,7 @@ static int append_blank_row(VTTerm *t)
     grow_to(t, t->lines_total + 1);
     idx = t->lines_total;
     t->lines_total += 1;
+    t->appended += 1;
     row_blank(row_ptr(t, idx), t->cols);
     return idx;
 }
@@ -528,6 +529,22 @@ int vt_term_scroll_offset(const VTTerm *t)
 {
     if (!t) return 0;
     return t->scroll_offset;
+}
+
+void vt_term_set_scrollback(VTTerm *t, int max)
+{
+    int excess;
+    if (!t || !t->lines) return;
+    if (max < 0) max = 0;
+    t->scrollback_max = max;
+    excess = t->lines_total - total_cap(t);
+    if (excess > 0) {
+        memmove(t->lines, row_ptr(t, excess),
+                (size_t)(t->lines_total - excess) * (size_t)t->cols * sizeof(VTCell));
+        t->lines_total -= excess;
+        vt_term_select_clear(t);
+    }
+    vt_term_scroll_by(t, 0);                   /* clamps */
 }
 
 void vt_term_scroll_by(VTTerm *t, int lines)

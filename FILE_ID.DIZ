@@ -1,10 +1,10 @@
-TELETEXT NAVIGATOR 2.0 (Win x64)
+TELETEXT NAVIGATOR 2.5 (Win x64)
 Retro internet client of The Teletext:
 RIPscrip, an ANSI BBS with Zmodem, NABU,
 Videotex (Minitel and NAPLPS), Web 1.0,
-Gopher, ARPANET mail, WAIS, Archie, FTP,
-Newsgroups, IRC, CU-SeeMe, Telnet, GW-BASIC.
-New in 2.0: Active Desktop, World News.
-http://www.teletext.ca
-Help in WinHelp. AGPLv3. (c) The Teletext
-Source: github.com/TheTeletext/Navigator
+Gopher, Gemini, ARPANET mail, WAIS, Archie,
+FTP, Newsgroups, IRC, CU-SeeMe, Telnet,
+GW-BASIC. New in 2.5: The Newspaper, Gemini,
+DICT and Webster, PDF and DjVu, modem speed.
+http://www.teletext.ca   (c) The Teletext
+AGPLv3: github.com/TheTeletext/Navigator

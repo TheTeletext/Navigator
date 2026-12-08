@@ -74,6 +74,7 @@
 #define IDB_W31_FTP                513   /* 2026-11-12 */
 #define IDB_W31_NEWSGROUPS         514   /* 2026-11-13 */
 #define IDB_W31_BBS                515   /* 2026-11-15, Navigator 1.7 */
+#define IDB_W31_NEWSPAPER          516   /* 2026-12-05: the Active Desktop's Newspaper icon (art from N1, 2026-11-21) */
 
 /* CU-SeeMe idle test pattern (RCA Indian Head), 1024x768 4 bpp gray,
  * from tools/make_cusm_icons.py (assets/cusmicons/testpattern.bmp). */
@@ -100,5 +101,8 @@
 /* 2026-11-25 (design A): Gopher type h, a wire globe. GT_LINK (the chain)
  * stays, as the FTP tab's symbolic-link icon. */
 #define IDB_W31_GT_WEB               545
+#define IDB_W31_WAIS_RUN             546   /* Navigator 2.1: the WAIS RUN button art */
+#define IDB_W31_DICT                 548   /* Navigator 2.1 (2026-12-06): the Dictionary tab */
+#define IDB_W31_GEMINI               547   /* Navigator 2.1: the Gemini tab (ref62 concept) */
 
 #endif /* SUITE_RES_H */

@@ -1,0 +1,222 @@
+;; The Dictionary (docs/2026-12-06_DICT_Phase2_Navigator_Client.md).
+;; The overview is the operator's text of 2026-12-08, verbatim: change markup only.
+;; Webster comes before DICT; this order is also the browse order and the manual's.
+;; Facts from src/dict_module.c, src/dict_client.c, src/webster_client.c, RFC 2229
+;; and the Webster wire reference (docs/2026-12-07_Webster_Phase4_Navigator_Mode.md).
+%map dict_overview 2000
+%map dict_connect 2001
+%map dict_usage 2002
+%map dict_trouble 2003
+%map webster_overview 2004
+%map webster_usage 2005
+
+@topic dict_overview | Dictionary | Dictionary;DICT;Webster;looking up a word;definitions;history;overview | dict
+In the late 1960s, John Olney and his colleagues at the System Development Corporation in Santa Monica were studying how computers could interpret English. How could a program tell whether bank meant a financial institution or the land beside a river? To study how the meaning of a word changes with context, the team transcribed two dictionaries onto magnetic tape, including Webster's Seventh New Collegiate Dictionary. They wrote software that could pick out definitions, parts of speech, and usage examples from the entries.
+
+By the mid-1980s, machine-readable dictionaries had found another use on the ARPANET. A {{gl_webster|Webster}} server held a shared dictionary and returned definitions to anyone who could connect. Users could look up a word from the Unix command line, from Emacs, or through a graphical client such as XWebster. Some servers also offered a thesaurus. TCP port 2627 was commonly used for Webster, though some early installations used port 103.
+
+Some university servers made Merriam-Webster's copyrighted dictionary text publicly available without a licence to do so. Merriam-Webster asked university sites to close outside access, and public Webster servers became harder to find. In October 1997, Rik Faith and Bret Martin published {{gl_dict|DICT}} in RFC 2229. With DICT, a single server could offer several dictionaries, and users could look up a word in one or search across them. Early collections included freely distributable works such as the 1913 Webster's Revised Unabridged Dictionary, WordNet, and the Free On-line Dictionary of Computing.
+
+Both protocols are available in Teletext Navigator's Dictionary tab. Choose **Webster** to look up a word through The Teletext's Webster service on TCP port 2627, or choose **DICT** to search the dictionaries offered by its DICT service on TCP port 2628.
+
+- [[webster_overview|The Webster Protocol]]
+- [[webster_usage|Using the Webster of 1913]]
+- [[dict_connect|Connecting to a Dictionary Server]]
+- [[dict_usage|Looking Up Words]]
+- [[dict_trouble|Dictionary Troubleshooting]]
+
+@topic webster_overview | The Webster Protocol | Webster protocol;Webster;1913 dictionary;thesaurus;port 2627;Dictionary;DICT and Webster | dict
+= The Webster of 1913
+The Teletext keeps a webster server at webster.teletext.ca. Its dictionary is Webster's Revised Unabridged Dictionary in the edition of 1913: more than 100,000 headwords, with etymologies and with quotations from Shakespeare, Milton and the King James Bible. It is a book of its time: it knows the telegraph and the aeroplane, but not the television.
+
+= DICT or Webster?
+The **Protocol** list chooses between the two ways of asking. **DICT** searches many dictionaries. **Webster** opens a single one, the Webster of 1913, with a thesaurus beside it and the tools its readers had: completing a word, listing its endings, checking its spelling. The controls change with the protocol; the page, Back and Forward, and copying stay the same.
+
+- Choose **DICT** for modern English, computing, other languages, or several opinions at once.
+- Choose **Webster** to read the 1913 dictionary by itself, to complete or check a word, or to find words by their pattern.
+
+The DICT service has a Webster too. It is a later edition made by volunteers, which adds newer words to the text of 1913.
+
+= The thesaurus
+The protocol lets a reader turn from the dictionary to a thesaurus and back. At The Teletext that is **Moby Thesaurus II**, by Grady Ward, who gave it to the public domain in 2001: some 30,000 words, with two and a half million synonyms and related words. Turn on **Thesaurus** to use it.
+
+- [[webster_usage|Using the Webster of 1913]]
+
+@topic webster_usage | Using the Webster of 1913 | Webster;Define;Complete;Endings;Spell;Cross References;wildcards;pattern;crossword;spelling;Thesaurus;Dictionary | dict
+In the **Protocol** list, choose **Webster**. Site, Server and Port are filled in for The Teletext. Choose **Connect**, then type a word in the **Word** box.
+
+= Define
+Press ENTER or choose **Define** to read the entry. If the dictionary does not have the word, Navigator lists those that differ by one slip of the pen under "Did you mean:". Click one to read it.
+
+= Cross References
+When an entry sends you elsewhere, as in "See Spermophile", the words it names appear in the **Cross References** box. Click one to turn to it. Choose **Back** to return.
+
+= Thesaurus
+Turn on **Thesaurus** to look words up in the thesaurus instead of the dictionary. Define then lists the words related to yours, and the Cross References box offers the closest of them, up to twenty. Click one to see its own. Complete, Endings, Spell and patterns use the thesaurus too.
+
+Navigator asks the server once whether it has a thesaurus, which takes a few seconds. Turn off Thesaurus to return to the dictionary. Back and Forward take you to the book each word was found in.
+
+= Complete
+Type the beginning of a word and choose **Complete**. If only one word begins that way, Navigator finishes it for you. If there are several, it tells you how many.
+
+= Endings
+Type the beginning of a word and choose **Endings** to list the words and phrases that begin with it. A list holds 2,000 at most: for a longer one, type another letter.
+
+= Spell
+Choose **Spell** to check a spelling. Navigator says whether the word is right, or lists the ones you may have meant.
+
+= Patterns
+In a word to define, % stands for any one letter and * for any number of letters, or none:
+
+> goph%r
+> *wright
+> c%%ss*d
+
+Navigator lists the words that fit, which crossword solvers will know how to use.
+
+= Letters
+The protocol carries plain English letters. Accents are dropped from what you type: abbé finds abbe. For Greek, Russian and other alphabets, choose DICT.
+
+= Staying connected
+One connection serves all your lookups. The server ends it after a quarter of an hour of silence; Navigator opens another when you ask for your next word.
+
+= Keyboard
+TAB goes from the Word box to the Cross References and then to the page. Among the cross-references, the arrow keys move and ENTER opens. On the page the keys are those of [[dict_usage|Looking Up Words]].
+
+@topic dict_connect | Connecting to a Dictionary Server | Dictionary;connecting;Connect button;Site;server;port;dict.org;Chinese;Japanese;Russian;Ukrainian;WordNet;Jargon File;Devil's Dictionary;English-French;English-Greek;thesaurus;Moby Thesaurus | dict
+The Dictionary is set up for The Teletext. Choose **Connect**, or click the empty page. Navigator asks the server which dictionaries it has and lists them; then type a word and press ENTER.
+
+Until you connect, the Word box is grey and the buttons and lists that look words up are dimmed.
+
+Choose the protocol first, in the **Protocol** list. Each has its own servers, and Navigator fills in the one at The Teletext. This topic describes DICT; for the other, see [[webster_usage|Using the Webster of 1913]].
+
+= The dictionaries at The Teletext
+The Teletext Dictionary Service keeps nine dictionaries at dict.teletext.ca:
+
+- **The Collaborative International Dictionary of English**, built on Webster's Revised Unabridged Dictionary of 1913, with its quotations.
+- **WordNet**, Princeton University's dictionary of modern English.
+- **The Free On-line Dictionary of Computing.**
+- **The Jargon File**, the lexicon of the hackers.
+- **The Devil's Dictionary**, by Ambrose Bierce, who defined a dictionary as "a malevolent literary device".
+- **English-French** and **French-English**, from the FreeDict project.
+- **English-Greek** and **Greek-English**, from FreeDict as well.
+
+Beside them stands a thesaurus, **Moby Thesaurus II** by Grady Ward: some 30,000 words, with two and a half million synonyms and related words.
+
+The same dictionaries can be reached from the [[term_commands|Terminal]], with the dict command, and from the menus of the [[gopher_overview|Gopher]] service.
+
+= Another server
+1. Choose a server in the **Site** list. This fills in the **Server** and **Port** boxes; it does not connect. Or type a server's name yourself. The usual port is 2628.
+2. Choose **Connect**.
+
+The Site list holds The Teletext and six servers kept by others:
+
+- **DICT Development Group** (dict.org), the home of DICT, with more than 270 dictionaries.
+- **GNU Dico** (gnu.org.ua), about 90.
+- **Russian & Slavic dictionaries** (dict.mova.org): Russian, Ukrainian and Belarusian.
+- **Dictionary Taiwan** (dict.tw): Chinese and Japanese.
+- **Trit Networks** (dict.trit.net), a small English shelf from about 2001, with the World Factbook of 1995.
+- **CatFlap** (dict.catflap.org), some 250, among them Wiktionary in English and in Greek.
+
+While you are connected, Protocol, Site, Server and Port are locked. To change them, choose **Disconnect**, which also clears the page.
+
+= One word, several dictionaries
+Your word stays in the Word box when you disconnect. Choose another Site, or the other protocol, and connect: the word is ready, and ENTER looks it up there.
+
+Navigator keeps no connection open: each word is a short call of its own. "Connected" means that the server has answered and its dictionaries are in the list.
+
+@topic dict_usage | Looking Up Words | Dictionary;Define;Match;strategy;cross-reference;links;Back;Forward;dict:// address;copying text;accents;Greek;Russian;Chinese;Japanese;Copy Address;synonyms | dict
+= Finding a definition
+Connect first; see [[dict_connect|Connecting to a Dictionary Server]].
+
+1. Type a word or a short phrase in the **Word** box.
+2. Press ENTER or choose **Define**.
+
+The name of each dictionary stands above what it says. Capital letters do not matter. Accents do: type école, not ecole.
+
+= Other alphabets
+Type Greek, Russian, Chinese or Japanese with the keyboard or input method you use in Windows. Choose a server that has the language:
+
+- Greek: The Teletext
+- Russian and Ukrainian: dict.mova.org
+- Chinese and Japanese: dict.tw
+
+On dict.org, All dictionaries leaves out the translating dictionaries. Choose the one you want in the Dictionary list.
+
+If no dictionary has the word, Navigator shows the nearest ones under "Did you mean:". Choose one to see its definition.
+
+= Choosing a dictionary
+The **Dictionary** list holds the server's dictionaries. **All dictionaries** searches every one, or on a server with a great many, such as dict.org, those it keeps for general use; choose another by its name. **The first that has the word** stops at the first answer; at The Teletext the thesaurus comes last, so a dictionary answers first.
+
+= Synonyms
+At The Teletext, All dictionaries ends with the words related to yours, from **Moby Thesaurus II**. For the synonyms alone, choose Moby Thesaurus II, the last in the Dictionary list.
+
+= Following words
+Words underlined in blue are links. Click one to look it up in the dictionaries you are searching. In the older dictionaries they stand between braces, {like this}. Choose **Back** and **Forward** to return to words you have seen; Navigator looks them up again.
+
+= Matching
+**Match** lists headwords instead of showing definitions. Choose how to match in the **Strategy** list: words that begin with what you typed (prefix), that end with it (suffix), that sound like it (soundex), and others the server offers. The server's own way finds words that differ by one letter. Choose a headword to read its definition.
+
+= Keyboard
+- In the Word box, UP ARROW, DOWN ARROW, PAGE UP and PAGE DOWN scroll the page.
+- On the page, TAB and SHIFT+TAB move from link to link, ENTER follows one, and BACKSPACE goes back.
+- ESC stops a search.
+
+= Copying
+Drag across the text to select it, then press CTRL+C, or click with the right mouse button and choose Copy. CTRL+A selects everything. **Copy Address**, on the same menu, copies the dict:// address of the page you are reading.
+
+= Reading Webster
+The 1913 dictionary is shown as its editors prepared it for plain text. Accented and marked letters are spelled in brackets, as in fa[,c]ade, and the syllables of a word are marked between backslashes.
+
+= Dictionary addresses
+An address beginning dict:// names a word on a server. Navigator opens these in the Dictionary, connecting by itself, when you choose one in a [[gopher_overview|Gopher]] menu or on a [[web_overview|Web]] page, or type one in the Web address box or the Gopher to dialog box:
+
+> dict://dict.teletext.ca/d:gopher:*
+> dict://dict.org/m:sun::soundex
+
+The letter d asks for definitions and m for matches. After the word come the dictionary and, for a match, the strategy; either can be left out. In a dictionary name, write a colon as %3A:
+
+> dict://dict.catflap.org/d:chat:freedict%3Afra-eng
+
+= From the Terminal
+In the [[term_overview|Terminal]], type dict and a word:
+
+> dict lighthouse
+> dict "hack value" jargon
+
+@topic dict_trouble | Dictionary Troubleshooting | Dictionary;troubleshooting;errors;no match;Host not found;Word box grey | dict
+= The Word box is grey
+You are not connected. Choose **Connect**.
+
+= "no match"
+No dictionary you are searching has that word. Choose one of the words offered, check the accents, or choose All dictionaries.
+
+= "Host not found." or "Could not connect"
+Check the name in the Server box and the port: usually 2628 for DICT, 2627 for Webster.
+
+= "This is not a DICT server." or "This is not a Webster server."
+Something answered on that port, but not in the protocol you chose. Check the Protocol list and the port.
+
+= "The dictionary server is busy."
+It has as many readers as it can take. Try again in a moment.
+
+= "The server has no dictionary of that name." or "The server has no such strategy."
+A dictionary address named one the server does not have. Choose from the lists instead.
+
+= "A word cannot contain quotation marks or line breaks."
+Type the word alone.
+
+= Thesaurus turns itself off
+That Webster server has a dictionary only; its message is on the page. The Teletext's server has a thesaurus.
+
+= "is not in the thesaurus"
+The thesaurus has fewer words than the dictionary. Try a commoner one, or turn off Thesaurus.
+
+= "Webster knows English letters only."
+The word has letters of another alphabet. Disconnect, choose DICT in the Protocol list, and connect again.
+
+= "The connection was lost before the end of the answer."
+Look the word up again.
+
+= "The dictionary is busy: press Esc to cancel."
+A word is still being looked up. Wait, or press ESC.

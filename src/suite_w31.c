@@ -173,7 +173,7 @@ void w31_etched_hline(HDC hdc, int x0, int x1, int y)
  * measured on refshots/connect.png "Add >>" at native pixels. The text is
  * drawn into a scratch DIB in the DC's current font, then every other
  * glyph pixel (by DC parity) is set black. */
-void w31_draw_text_disabled(HDC hdc, const char *s, int n, RECT *rc, UINT fmt)
+static void draw_disabled(HDC hdc, const char *s, const wchar_t *ws, int n, const RECT *rc, UINT fmt)
 {
     int w = rc->right - rc->left, h = rc->bottom - rc->top, x, y;
     BITMAPINFO bi;
@@ -203,18 +203,29 @@ void w31_draw_text_disabled(HDC hdc, const char *s, int n, RECT *rc, UINT fmt)
     SetBkMode(mem, TRANSPARENT);
     SetTextColor(mem, RGB(0, 0, 0));
     SetRect(&r0, 0, 0, w, h);
-    DrawTextA(mem, s, n, &r0, fmt);
+    if (ws) DrawTextW(mem, ws, n, &r0, fmt);
+    else    DrawTextA(mem, s, n, &r0, fmt);
     GdiFlush();
     for (y = 0; y < h; y++) {
         const DWORD *row = (const DWORD *)bits + (size_t)y * w;
-        for (x = 0; x < w; x++)
-            if ((row[x] & 0xFFFFFF) == 0 && ((rc->left + x + rc->top + y) & 1) == 0)
+        for (x = 0; x < w; x++) {
+            /* Unicode text may borrow a smoothed font (Greek, Chinese),
+             * which has few pure black pixels: there, the darker half */
+            BOOL ink = ws ? GetRValue(row[x]) + GetGValue(row[x]) + GetBValue(row[x]) < 3 * 128
+                          : (row[x] & 0xFFFFFF) == 0;
+            if (ink && ((rc->left + x + rc->top + y) & 1) == 0)
                 SetPixelV(hdc, rc->left + x, rc->top + y, W31_TEXT);
+        }
     }
     SelectObject(mem, of);
     SelectObject(mem, ob);
     DeleteObject(bmp);
     DeleteDC(mem);
+}
+
+void w31_draw_text_disabled(HDC hdc, const char *s, int n, RECT *rc, UINT fmt)
+{
+    draw_disabled(hdc, s, NULL, n, rc, fmt);
 }
 
 /* The Windows 3.1 check box (Navigator 1.7.2, docs/2026-11-16_NAVIGATOR_172_
@@ -738,6 +749,32 @@ void w31_connect_click_disabled_pane(HWND pane, HWND toggle)
     SetWindowSubclass(parent, ConnPaneParentProc, (UINT_PTR)pane, (DWORD_PTR)toggle);
 }
 
+/* The text height of a bold chrome field, stored when the field rule
+ * swaps its font; its presence is what marks a field as chrome. */
+#define PROP_TXH      "NavW31.TxH"
+
+/* Inactive fields (operator, 2026-12-07,
+ * docs/2026-12-07_Navigator_Dictionary_WAIS_DisabledField.md): while it is
+ * disabled, every one-line chrome field and every drop-down list has the face
+ * of a disabled button, and what it holds in the same stipple. Terminal
+ * surfaces (PROP_TERM) and fields with fonts of their own are not chrome. */
+static BOOL chrome_field(HWND h)
+{
+    HFONT f;
+    if (GetPropA(h, PROP_TERM)) return FALSE;
+    if (GetPropA(h, PROP_TXH)) return TRUE;
+    f = (HFONT)SendMessageA(h, WM_GETFONT, 0, 0);          /* none: the stock face, as Newsgroups' */
+    return !f || f == g_w31_font_bold || f == g_w31_font;
+}
+
+static BOOL locked_field(HWND h)
+{
+    char cls[16];
+    if (IsWindowEnabled(h) || !chrome_field(h)) return FALSE;
+    return GetClassNameA(h, cls, sizeof cls) &&
+           (lstrcmpiA(cls, "Edit") == 0 || lstrcmpiA(cls, "ComboBox") == 0);
+}
+
 HBRUSH w31_ctlcolor(UINT msg, HDC hdc, HWND ctl)
 {
     char cls[16];
@@ -751,6 +788,10 @@ HBRUSH w31_ctlcolor(UINT msg, HDC hdc, HWND ctl)
     if (ctl && GetClassNameA(ctl, cls, sizeof cls))
         is_edit = (lstrcmpiA(cls, "Edit") == 0);
     SetTextColor(hdc, (is_edit && !IsWindowEnabled(ctl)) ? W31_SHADOW : W31_TEXT);
+    if (ctl && locked_field(ctl)) {
+        SetBkColor(hdc, W31_FACE);
+        return g_w31_br_face;
+    }
     if (msg == WM_CTLCOLOREDIT || msg == WM_CTLCOLORLISTBOX || is_edit) {
         SetBkColor(hdc, W31_WINDOW);
         return g_w31_br_window;
@@ -773,8 +814,54 @@ static LRESULT call_old(HWND h, UINT m, WPARAM w, LPARAM l)
 
 static BOOL font_is_fixed(HFONT f);
 
+#define PROP_LAMP "NavW31.Lamp"            /* 1 dark, 2 lit */
+
+void w31_button_lamp(HWND btn, BOOL lit)
+{
+    if (!btn || (INT_PTR)GetPropA(btn, PROP_LAMP) == (lit ? 2 : 1)) return;
+    SetPropA(btn, PROP_LAMP, (HANDLE)(INT_PTR)(lit ? 2 : 1));
+    InvalidateRect(btn, NULL, FALSE);
+}
+
+/* The lens, 14 x 9, sunk into the cap: shadow on its top and left edges, the
+ * cap's light on the bottom and right. Lit, it is bright red, hottest in the
+ * middle, and its glow falls on the cap around it (operator, 2026-12-07). cap
+ * is the face inside the bevel: the glow stays on it. */
+#define LAMP_W    14
+#define LAMP_H     9
+#define LAMP_GLOW  6
+static void draw_cap_lamp(HDC dc, int x, int y, const RECT *cap, BOOL lit)
+{
+    int px, py;
+    hline(dc, x - 1, x + LAMP_W + 1, y - 1, W31_SHADOW);
+    vline(dc, x - 1, y - 1, y + LAMP_H + 1, W31_SHADOW);
+    hline(dc, x, x + LAMP_W + 1, y + LAMP_H, W31_HILITE);
+    vline(dc, x + LAMP_W, y, y + LAMP_H + 1, W31_HILITE);
+    for (py = y - LAMP_GLOW; py < y + LAMP_H + LAMP_GLOW; py++) {
+        for (px = x - LAMP_GLOW; px < x + LAMP_W + LAMP_GLOW; px++) {
+            int dx = px < x ? x - px : px >= x + LAMP_W ? px - (x + LAMP_W - 1) : 0;
+            int dy = py < y ? y - py : py >= y + LAMP_H ? py - (y + LAMP_H - 1) : 0;
+            if (!dx && !dy) {                              /* the lens */
+                int ex = min(px - x, x + LAMP_W - 1 - px), ey = min(py - y, y + LAMP_H - 1 - py);
+                int in = min(min(ex, ey), 4);              /* 0 at its edge, 4 in the middle */
+                SetPixelV(dc, px, py, lit ? RGB(255, in * 44, in * 34) : RGB(0x58, 0x10, 0x18));
+            } else if (lit && px >= cap->left && px < cap->right && py >= cap->top && py < cap->bottom) {
+                int d2 = dx * dx + dy * dy, r2 = LAMP_GLOW * LAMP_GLOW, a;
+                COLORREF c;
+                if (d2 >= r2) continue;
+                a = 150 * (r2 - d2) / r2 * (r2 - d2) / r2; /* of 256: the red over the cap */
+                c = GetPixel(dc, px, py);
+                SetPixelV(dc, px, py, RGB((GetRValue(c) * (256 - a) + 255 * a) >> 8,
+                                          (GetGValue(c) * (256 - a) + 32 * a) >> 8,
+                                          (GetBValue(c) * (256 - a) + 24 * a) >> 8));
+            }
+        }
+    }
+}
+
 static void paint_converted_button(HWND h, HDC hdc)
 {
+    int lamp = (int)(INT_PTR)GetPropA(h, PROP_LAMP);
     RECT rc;
     char text[256];
     LRESULT st = SendMessageA(h, BM_GETSTATE, 0, 0);
@@ -792,6 +879,36 @@ static void paint_converted_button(HWND h, HDC hdc)
     b.disabled   = !IsWindowEnabled(h);
     b.is_default = GetPropA(h, PROP_DEFAULT) != NULL;
     w31_draw_button(hdc, &rc, &b);
+    if (lamp) {
+        int down = b.pressed != 0;
+        InflateRect(&rc, -3, -3);                          /* the frame and the bevel */
+        draw_cap_lamp(hdc, rc.left + 5 + down, rc.top + 4 + down, &rc, lamp == 2);
+    }
+}
+
+/* A button with a lamp is drawn off the screen and shown in one piece: drawn in
+ * place, the cap wiped the lamp and its glow at every repaint. */
+static void paint_lamp_button(HWND h, HDC hdc)
+{
+    RECT    rc;
+    HDC     mem;
+    HBITMAP bm;
+    HGDIOBJ old;
+    GetClientRect(h, &rc);
+    mem = CreateCompatibleDC(hdc);
+    bm  = mem ? CreateCompatibleBitmap(hdc, rc.right, rc.bottom) : NULL;
+    if (!bm) {
+        if (mem) DeleteDC(mem);
+        paint_converted_button(h, hdc);
+        return;
+    }
+    old = SelectObject(mem, bm);
+    FillRect(mem, &rc, g_w31_br_face);
+    paint_converted_button(h, mem);
+    BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, old);
+    DeleteObject(bm);
+    DeleteDC(mem);
 }
 
 static void paint_edge(HWND h)
@@ -817,10 +934,6 @@ static BOOL font_is_fixed(HFONT f)
 /* Fields, part 2 (2026-11-11, docs/2026-11-11_W31_BUTTONS.md s. 8):    */
 /* the combo arrow, the navy selection, and centred field text.        */
 /* ------------------------------------------------------------------ */
-
-/* The text height of a bold chrome field, stored when the field rule
- * swaps its font; its presence is what marks a field as chrome. */
-#define PROP_TXH      "NavW31.TxH"
 
 static int font_height(HWND h, HFONT f)
 {
@@ -896,6 +1009,8 @@ static void draw_od_item(const DRAWITEMSTRUCT *di)
     BOOL sel = (di->itemState & ODS_SELECTED) != 0;
     BOOL dis = (di->itemState & ODS_DISABLED) != 0 || !IsWindowEnabled(c);
     char txt[512];
+    wchar_t wtxt[512];
+    BOOL wide = FALSE;
     RECT r = di->rcItem;
     HFONT f = (HFONT)SendMessageA(c, WM_GETFONT, 0, 0);
     HGDIOBJ of = NULL;
@@ -909,18 +1024,25 @@ static void draw_od_item(const DRAWITEMSTRUCT *di)
             SendMessageA(c, combo ? CB_GETLBTEXT : LB_GETTEXT, di->itemID, (LPARAM)txt);
     }
     if (!combo && (GetWindowLongA(c, GWL_STYLE) & LBS_USETABSTOPS)) fmt |= DT_EXPANDTABS;
+    /* 2026-12-07: a combo made Unicode (the Dictionary's list of
+     * dictionaries) is drawn from its Unicode text; every other as before */
+    if (combo && IsWindowUnicode(c) && (int)di->itemID >= 0) {
+        LRESULT n = SendMessageW(c, CB_GETLBTEXTLEN, di->itemID, 0);
+        if (n >= 0 && n < 512 && SendMessageW(c, CB_GETLBTEXT, di->itemID, (LPARAM)wtxt) >= 0) wide = TRUE;
+    }
 
-    br = CreateSolidBrush(sel && !dis ? W31_NAVY : W31_WINDOW);
+    br = CreateSolidBrush(dis && combo ? W31_FACE : sel && !dis ? W31_NAVY : W31_WINDOW);
     FillRect(di->hDC, &r, br);
     DeleteObject(br);
     if (f) of = SelectObject(di->hDC, f);
     SetBkMode(di->hDC, TRANSPARENT);
     r.left += 2;
     if (dis) {
-        w31_draw_text_disabled(di->hDC, txt, -1, &r, fmt);
+        draw_disabled(di->hDC, txt, wide ? wtxt : NULL, -1, &r, fmt);
     } else {
         SetTextColor(di->hDC, sel ? W31_HILITE : W31_TEXT);
-        DrawTextA(di->hDC, txt, -1, &r, fmt);
+        if (wide) DrawTextW(di->hDC, wtxt, -1, &r, fmt);
+        else      DrawTextA(di->hDC, txt, -1, &r, fmt);
     }
     if (of) SelectObject(di->hDC, of);
     /* A list shows the dotted focus rectangle; a combo's closed field
@@ -959,6 +1081,9 @@ static void paint_edit_selection(HWND h)
          * Downloads directory may be Greek): the same overlay in UTF-16, or
          * the selected letters would be painted as '?'. */
         wchar_t *wb;
+        DWORD i;
+        BOOL linked;
+        RECT d;
         len = GetWindowTextLengthW(h);
         if (len <= 0 || (int)s1 > len) return;
         wb = (wchar_t *)malloc(((size_t)len + 1) * sizeof(wchar_t));
@@ -981,6 +1106,15 @@ static void paint_edit_selection(HWND h)
             GetTextExtentPoint32W(dc, wb + len - 1, 1, &sz);
             x1 = (short)LOWORD(p) + sz.cx;
         }
+        /* 2026-12-07: Greek and Cyrillic, which MS Sans Serif lacks, came out
+         * of ExtTextOut as boxes. DrawText finds them as the field does. */
+        for (i = s0; i < s1 && wb[i] < 0x100; i++) ;
+        linked = i < s1;
+        if (linked) {
+            SetRect(&d, 0, 0, 0, 0);
+            DrawTextW(dc, wb + s0, (int)(s1 - s0), &d, DT_SINGLELINE | DT_NOPREFIX | DT_CALCRECT);
+            if ((int)s1 == len) x1 = x0 + d.right;
+        }
         SendMessageW(h, EM_GETRECT, 0, (LPARAM)&fr);
         SetRect(&r, x0, y, x1, y + (txh > 0 ? txh : 13));
         IntersectRect(&r, &r, &fr);
@@ -988,6 +1122,14 @@ static void paint_edit_selection(HWND h)
             HideCaret(h);
             SetBkColor(dc, W31_NAVY);
             SetTextColor(dc, W31_HILITE);
+            if (linked) {
+                ExtTextOutW(dc, 0, 0, ETO_OPAQUE, &r, NULL, 0, NULL);
+                SetBkMode(dc, TRANSPARENT);
+                IntersectClipRect(dc, r.left, r.top, r.right, r.bottom);
+                OffsetRect(&d, x0, y);
+                DrawTextW(dc, wb + s0, (int)(s1 - s0), &d, DT_SINGLELINE | DT_NOPREFIX | DT_NOCLIP);
+                SelectClipRgn(dc, NULL);
+            } else
             ExtTextOutW(dc, x0, y, ETO_OPAQUE | ETO_CLIPPED, &r, wb + s0, (UINT)(s1 - s0), NULL);
             ShowCaret(h);
         }
@@ -1031,6 +1173,95 @@ static void paint_edit_selection(HWND h)
     SelectObject(dc, of);
     ReleaseDC(h, dc);
     free(buf);
+}
+
+/* A disabled field (locked_field): the button face, and the text it holds in
+ * the stipple of a disabled button's label, at the place the edit itself
+ * gives it. */
+static void paint_locked_field(HWND h)
+{
+    PAINTSTRUCT ps;
+    HDC      dc  = BeginPaint(h, &ps);
+    int      len = GetWindowTextLengthW(h);
+    wchar_t *t   = (wchar_t *)malloc(((size_t)len + 1) * sizeof *t);
+    RECT     c;
+    GetClientRect(h, &c);
+    FillRect(dc, &c, g_w31_br_face);
+    if (t && (len = GetWindowTextW(h, t, len + 1)) > 0) {
+        int     first = (int)SendMessageA(h, EM_GETFIRSTVISIBLELINE, 0, 0);   /* one line: its first character on show */
+        LRESULT p;
+        HGDIOBJ of;
+        if (first < 0 || first >= len) first = 0;
+        p  = SendMessageA(h, EM_POSFROMCHAR, (WPARAM)first, 0);
+        of = SelectObject(dc, (HFONT)SendMessageA(h, WM_GETFONT, 0, 0));
+        c.left = (short)LOWORD(p);
+        c.top  = (short)HIWORD(p);
+        draw_disabled(dc, NULL, t + first, len - first, &c, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(dc, of);
+    }
+    free(t);
+    EndPaint(h, &ps);
+}
+
+/* A disabled label, check box or option button. Windows etches its text: a
+ * white copy one pixel down and right, then the letters in the shadow colour.
+ * Painted off-screen; then those letters become the stipple and the rest the
+ * face, so the text stays exactly where Windows puts it. */
+static BOOL etched_text(HWND h, int *box)
+{
+    char cls[16];
+    UINT t = (UINT)GetWindowLongA(h, GWL_STYLE);
+    *box = 0;
+    if (IsWindowEnabled(h) || !GetClassNameA(h, cls, sizeof cls)) return FALSE;
+    if (lstrcmpiA(cls, "Static") == 0) {
+        t &= SS_TYPEMASK;
+        return t == SS_LEFT || t == SS_CENTER || t == SS_RIGHT || t == SS_SIMPLE || t == SS_LEFTNOWORDWRAP;
+    }
+    *box = GetSystemMetrics(SM_CXMENUCHECK) > 13 ? GetSystemMetrics(SM_CXMENUCHECK) : 13;
+    t &= BS_TYPEMASK | BS_PUSHLIKE | BS_LEFTTEXT;
+    return lstrcmpiA(cls, "Button") == 0 &&
+           (t == BS_CHECKBOX || t == BS_AUTOCHECKBOX || t == BS_RADIOBUTTON || t == BS_AUTORADIOBUTTON);
+}
+
+static void paint_etched_as_stipple(HWND h, int box)
+{
+    PAINTSTRUCT ps;
+    HDC         dc = BeginPaint(h, &ps), mem = CreateCompatibleDC(dc);
+    BITMAPINFO  bi;
+    void       *bits = NULL;
+    HBITMAP     bmp;
+    HGDIOBJ     ob;
+    RECT        c;
+    COLORREF    s = GetSysColor(COLOR_3DSHADOW), g = GetSysColor(COLOR_GRAYTEXT);
+    DWORD       ink  = RGB(GetBValue(s), GetGValue(s), GetRValue(s));   /* a DIB holds BGR */
+    DWORD       ink2 = RGB(GetBValue(g), GetGValue(g), GetRValue(g));
+    int         x, y;
+    GetClientRect(h, &c);
+    ZeroMemory(&bi, sizeof bi);
+    bi.bmiHeader.biSize     = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth    = c.right > 0 ? c.right : 1;
+    bi.bmiHeader.biHeight   = -(c.bottom > 0 ? c.bottom : 1);
+    bi.bmiHeader.biPlanes   = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+    if (mem && bmp && bits) {
+        ob = SelectObject(mem, bmp);
+        FillRect(mem, &c, g_w31_br_face);
+        call_old(h, WM_PAINT, (WPARAM)mem, 0);
+        GdiFlush();
+        for (y = 0; y < c.bottom; y++) {
+            DWORD *row = (DWORD *)bits + (size_t)y * bi.bmiHeader.biWidth;
+            for (x = box; x < c.right; x++) {
+                DWORD p = row[x] & 0xFFFFFF;
+                row[x] = (p == ink || p == ink2) && ((x + y) & 1) == 0 ? W31_TEXT : W31_FACE;
+            }
+        }
+        BitBlt(dc, 0, 0, c.right, c.bottom, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, ob);
+    }
+    if (bmp) DeleteObject(bmp);
+    if (mem) DeleteDC(mem);
+    EndPaint(h, &ps);
 }
 
 /* Centred field text (part 2): a single-line EDIT draws its text at the
@@ -3279,6 +3510,26 @@ static LRESULT W31ProcInner(HWND h, UINT m, WPARAM w, LPARAM l)
         }
     }
 
+    /* a disabled drop-down list asks its parent for the colour round its
+     * text; not every parent passes the question on to w31_ctlcolor */
+    if ((kind & KIND_ODPARENT) && l && (m == WM_CTLCOLOREDIT || m == WM_CTLCOLORLISTBOX || m == WM_CTLCOLORSTATIC)
+        && ((UINT)(UINT_PTR)GetPropA((HWND)l, PROP_KIND) & KIND_COMBO) && locked_field((HWND)l))
+        return (LRESULT)w31_ctlcolor(m, (HDC)w, (HWND)l);
+    if ((kind & KIND_COMBO) && m == WM_ENABLE)
+        RedrawWindow(h, NULL, NULL, RDW_INVALIDATE | RDW_ERASE);
+
+    /* Disabled labels and check boxes: stippled, not etched. */
+    if (!(kind & (KIND_BUTTON | KIND_EDIT | KIND_COMBO)) &&
+        (m == WM_PAINT || m == WM_ENABLE || m == WM_SETTEXT || m == BM_SETCHECK)) {
+        int box;
+        if (m == WM_PAINT && w == 0 && etched_text(h, &box)) { paint_etched_as_stipple(h, box); return 0; }
+        if (m != WM_PAINT && etched_text(h, &box)) {
+            LRESULT r = call_old(h, m, w, l);              /* it draws at once, its own way */
+            InvalidateRect(h, NULL, TRUE);
+            return r;
+        }
+    }
+
     /* The Windows 3.1 combo arrow, repainted after anything that makes
      * the classic combo draw its own. */
     if (kind & KIND_COMBO) {
@@ -3296,6 +3547,14 @@ static LRESULT W31ProcInner(HWND h, UINT m, WPARAM w, LPARAM l)
     }
 
     /* Single-line chrome edits: centred text and the navy selection. */
+    if ((kind & KIND_EDIT) && (m == WM_PAINT || m == WM_ENABLE || m == WM_SETTEXT || m == EM_SETSEL || m == WM_KILLFOCUS)) {
+        if (m == WM_PAINT && locked_field(h)) { paint_locked_field(h); return 0; }
+        if ((m == WM_ENABLE && chrome_field(h)) || (m != WM_PAINT && locked_field(h))) {
+            LRESULT r = call_old(h, m, w, l);          /* the edit draws at once, its own way */
+            RedrawWindow(h, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_ERASE);
+            return r;
+        }
+    }
     if ((kind & KIND_EDIT) && GetPropA(h, PROP_TXH)) {
         switch (m) {
         case WM_NCCALCSIZE: {
@@ -3338,7 +3597,8 @@ static LRESULT W31ProcInner(HWND h, UINT m, WPARAM w, LPARAM l)
         case WM_PAINT: {
             PAINTSTRUCT ps;
             HDC hdc = BeginPaint(h, &ps);
-            paint_converted_button(h, hdc);
+            if (GetPropA(h, PROP_LAMP)) paint_lamp_button(h, hdc);
+            else                        paint_converted_button(h, hdc);
             EndPaint(h, &ps);
             return 0;
         }
@@ -3373,8 +3633,14 @@ static LRESULT W31ProcInner(HWND h, UINT m, WPARAM w, LPARAM l)
         case WM_ENABLE:   case WM_SETTEXT:  case WM_LBUTTONUP:
         case WM_LBUTTONDOWN: case WM_MOUSEMOVE: case WM_KEYUP:
         case WM_KEYDOWN:  case WM_CAPTURECHANGED: case WM_SETFONT: {
-            LRESULT r = call_old(h, m, w, l);
-            InvalidateRect(h, NULL, FALSE);
+            /* 2026-12-07: the mouse moving over a button with a lamp changes
+             * nothing unless it presses or releases it (the HOLD lamp
+             * stuttered under the pointer). */
+            BOOL    still = m == WM_MOUSEMOVE && GetPropA(h, PROP_LAMP);
+            LRESULT was   = still ? SendMessageA(h, BM_GETSTATE, 0, 0) & BST_PUSHED : 0;
+            LRESULT r     = call_old(h, m, w, l);
+            if (!still || (SendMessageA(h, BM_GETSTATE, 0, 0) & BST_PUSHED) != was)
+                InvalidateRect(h, NULL, FALSE);
             return r;
         }
         }

@@ -19,12 +19,15 @@
 #include "archie_module.h"
 #include "ripscrip_module.h"
 #include "bbs_module.h"
+#include "newspaper_module.h"   /* 2026-12-05: the Newspaper, a desktop_only module */
+#include "docview_module.h"     /* 2026-12-06: the Document module (Web tab document links) */
 #include "suite_config.h"
 #include "naplps_module.h"
 #include "nabu_native_module.h"
 #include "gwbasic_module.h"
 #include "home_module.h"
 #include "suite_help.h"
+#include "gemini_ui.h"      /* Settings > Gemini... (Navigator 2.1) */
 #include "suite_w31.h"
 #include "suite_res.h"
 #include <winsock2.h>
@@ -32,6 +35,7 @@
 #include <objbase.h>
 #include <stdio.h>
 #include <string.h>
+#include "docrender_client.h"
 
 #define SUITE_WINDOW_CLASS  "TeletextNavigatorMain"
 #define CONTENT_CLASS       "TeletextNavigatorContent"
@@ -93,13 +97,26 @@
 #define ID_BTN_FTP      SUITE_ID_BTN_FTP
 #define ID_BTN_NEWSGROUPS SUITE_ID_BTN_NEWSGROUPS
 #define ID_BTN_BBS      SUITE_ID_BTN_BBS
+#define ID_BTN_GEMINI   SUITE_ID_BTN_GEMINI
+#define ID_BTN_DICT     SUITE_ID_BTN_DICT
 /* 2026-09-25: 10 -> 11 with the NAPLPS (videotex) tab.
  * 2026-09-27: UNCHANGED at 11. That tab became "Videotex" with a Format
  * dropdown (NAPLPS or Minitel): one tab, two formats (operator decision
  * D-M5), so the module table grows by zero.
  * 2026-10-20: 11 -> 12 with the GW-BASIC tab (Microsoft's interpreter on
  * an in-process 8088; docs/GWBASIC_PHASE_A_2026-10-20.md). */
-#define ID_MODULE_COUNT 16   /* 1.1: + Home, the launcher, at index 0; + FTP 2026-11-12; + Newsgroups 2026-11-13; + BBS 2026-11-15 (1.7) */
+#define ID_MODULE_COUNT 20   /* 1.1: + Home, the launcher, at index 0; + FTP 2026-11-12; + Newsgroups 2026-11-13; + BBS 2026-11-15 (1.7); + Gemini 2026-11-30 (2.1); + Newspaper 2026-12-05 (desktop_only); + Document 2026-12-06 (desktop_only, no icon); + Dictionary 2026-12-06 (2.1) */
+/* Navigator 2.1 (2026-11-30): ARPANET FTP-Mail left the ribbon and is opened
+ * only from its Active Desktop icon (desktop_only, the LAST row), and Gemini
+ * took its ribbon slot. The ribbon still has 16 buttons, so the 1280x960
+ * minimum that holds every label whole is unchanged. Ribbon loops count
+ * ribbon rows (ribbon_count); g_hwndButtons[i] stays NULL for a
+ * desktop_only row, and every loop over it skips NULL (InvalidateRect(NULL)
+ * would repaint the whole desktop).
+ * 2026-12-06 (operator): only Internet protocols live on the ribbon. The
+ * Dictionary (DICT, RFC 2229) took GW-BASIC's slot, and GW-BASIC became a
+ * desktop_only row with an Active Desktop icon, as ARPANET had. Still 16
+ * buttons. */
 
 #define ID_HELP_ABOUT   200   /* Help > About (mouse / Alt+H mnemonic) */
 #define ID_HELP_UPDATE  201   /* Help > Check for Updates              */
@@ -109,6 +126,9 @@
 #define ID_HELP_HOWTO    205  /* Help > How to Use Help */
 #define ID_SETTINGS_CONFIG 206 /* Settings > Configuration (Navigator 1.7) */
 #define ID_SETTINGS_BBS    207 /* Settings > BBS... (Navigator 1.7.2) */
+#define ID_SETTINGS_GEMINI 208 /* Settings > Gemini... (Navigator 2.1): the recorded certificates */
+#define ID_SETTINGS_WAIS   209 /* Settings > WAIS... (Navigator 2.1): documents named in the title first */
+#define ID_SETTINGS_TERMINAL 210 /* Settings > Terminal... (Navigator 2.1): scrollback, line rate */
 
 /* The automatic update check does not run at WM_CREATE. It runs a few
  * seconds after the window is up, on a one-shot timer, so it is not
@@ -174,10 +194,12 @@ static const suite_module_t g_modules[ID_MODULE_COUNT] = {
       gopher_module_activate, gopher_module_deactivate,
       gopher_module_resize,   gopher_module_on_command,
       gopher_module_has_unsaved },
-    { "ARPANET",                   ID_BTN_ARPAMAIL,
-      arpamail_module_activate, arpamail_module_deactivate,
-      arpamail_module_resize, arpamail_module_on_command,
-      arpamail_module_has_unsaved },
+    /* Navigator 2.1 (2026-11-30): Gemini in ARPANET's old slot, after
+     * Gopher+ (the Gopher family's successor), command id 117. */
+    { "Gemini",                    ID_BTN_GEMINI,
+      gemini_module_activate, gemini_module_deactivate,
+      gemini_module_resize,   gemini_module_on_command,
+      gemini_module_has_unsaved },
     { "WAIS",                      ID_BTN_WAIS,
       wais_module_activate, wais_module_deactivate,
       wais_module_resize, wais_module_on_command,
@@ -209,10 +231,38 @@ static const suite_module_t g_modules[ID_MODULE_COUNT] = {
       telnet_module_activate, telnet_module_deactivate,
       telnet_module_resize,   telnet_module_on_command,
       telnet_module_has_unsaved },
+    /* 2026-12-06 (Navigator 2.1): the Dictionary in GW-BASIC's old slot,
+     * command id 118 (docs/2026-12-06_DICT_Phase2_Navigator_Client.md). */
+    { "Dictionary",                ID_BTN_DICT,
+      dict_module_activate, dict_module_deactivate,
+      dict_module_resize,   dict_module_on_command,
+      dict_module_has_unsaved },
+    /* Desktop-only rows last (no ribbon button). ARPANET FTP-Mail since
+     * Navigator 2.1: opened from its Active Desktop icon. */
+    { "ARPANET",                   ID_BTN_ARPAMAIL,
+      arpamail_module_activate, arpamail_module_deactivate,
+      arpamail_module_resize, arpamail_module_on_command,
+      arpamail_module_has_unsaved, TRUE },
+    /* 2026-12-05 (docs/2026-12-05_Navigator_Newspaper_Module.md): the
+     * Newspaper, desktop_only like ARPANET: its Active Desktop icon opens
+     * it; START or any ribbon button leaves it. Command id SUITE_ID_NEWSPAPER (151). */
+    { "Newspaper",                 SUITE_ID_NEWSPAPER,
+      newspaper_module_activate, newspaper_module_deactivate,
+      newspaper_module_resize,   newspaper_module_on_command,
+      newspaper_module_has_unsaved, TRUE },
+    /* 2026-12-06: GW-BASIC left the ribbon for an Active Desktop icon. */
     { "GW-BASIC",                  ID_BTN_GWBASIC,
       gwbasic_module_activate, gwbasic_module_deactivate,
       gwbasic_module_resize,   gwbasic_module_on_command,
-      gwbasic_module_has_unsaved },
+      gwbasic_module_has_unsaved, TRUE },
+    /* 2026-12-06 (docs/2026-12-06_Document_Viewer_B1.md): the Document
+     * module, desktop_only with NO desktop icon (not in home_module.c
+     * g_tiles): only the Web tab's .pdf / .djvu links open it. Command id
+     * SUITE_ID_DOCUMENT (152). */
+    { "Document",                  SUITE_ID_DOCUMENT,
+      docview_module_activate, docview_module_deactivate,
+      docview_module_resize,   docview_module_on_command,
+      docview_module_has_unsaved, TRUE },
 };
 
 /* Ribbon icons and tooltips, in g_modules order. The labels under the
@@ -230,7 +280,7 @@ static const struct { int icon; const char *tip; DWORD help; } g_ribbon[ID_MODUL
     { IDB_W31_VIDEOTEX, "Videotex: Minitel and NAPLPS",          400 },
     { IDB_W31_WEB,      "Retro Web Browser",                     500 },
     { IDB_W31_GOPHER,   "Gopher+",                               600 },
-    { IDB_W31_ARPANET,  "ARPANET FTP-Mail",                      700 },
+    { IDB_W31_GEMINI,   "Gemini: the small Internet, over TLS",  1700 },
     { IDB_W31_WAIS,     "WAIS full-text search",                 800 },
     { IDB_W31_ARCHIE,   "Archie FTP archive search",             900 },
     { IDB_W31_FTP,      "FTP: anonymous file download",          1000 },
@@ -238,8 +288,21 @@ static const struct { int icon; const char *tip; DWORD help; } g_ribbon[ID_MODUL
     { IDB_W31_IRC,      "IRC",                                   1200 },
     { IDB_W31_CUSEEME,  "CU-SeeMe Live TV",                      1300 },
     { IDB_W31_TERMINAL, "Terminal: Telnet, Finger, QOTD",        1400 },
-    { IDB_W31_GWBASIC,  "GW-BASIC",                              1500 },
+    { IDB_W31_DICT,     "Dictionary: look up a word",            2000 },
+    { IDB_W31_ARPANET,  "ARPANET FTP-Mail",                      700 },   /* desktop only */
+    { IDB_W31_NEWSPAPER, "The Newspaper",                        1800 },  /* desktop only: F1 -> help/src/70_newspaper.txt */
+    { IDB_W31_GWBASIC,  "GW-BASIC",                              1500 },  /* desktop only */
+    { IDB_W31_WEB,      "Document",                              1900 },  /* desktop only, no icon: the icon is never drawn; F1 -> help/src/80_document.txt */
 };
+
+/* The number of ribbon buttons (rows that are not desktop_only). */
+static int ribbon_count(void)
+{
+    int i, n = 0;
+    for (i = 0; i < ID_MODULE_COUNT; i++)
+        if (!g_modules[i].desktop_only) n++;
+    return n;
+}
 
 static HWND g_hwndMain    = NULL;
 static HWND g_hwndTips    = NULL;
@@ -691,9 +754,11 @@ static void switch_to_module(int idx)
     }
 
     for (i = 0; i < ID_MODULE_COUNT; i++)
-        InvalidateRect(g_hwndButtons[i], NULL, TRUE);
+        if (g_hwndButtons[i]) InvalidateRect(g_hwndButtons[i], NULL, TRUE);
 
-    SetFocus(g_hwndButtons[idx]);
+    /* A desktop-only module has no button to focus (and no button is
+     * latched while it is shown): the keyboard goes to the content panel. */
+    SetFocus(g_hwndButtons[idx] ? g_hwndButtons[idx] : g_hwndContent);
 }
 
 /* ------------------------------------------------------------------ */
@@ -718,6 +783,15 @@ static HMENU build_menu(void)
     /* 1.7.2: BBS..., the modem handshake simulation check box
      * (suite_config.c, docs/2026-11-16_NAVIGATOR_172_MODEM_SIM.md). */
     AppendMenuA(settings, MF_STRING, ID_SETTINGS_BBS, "&BBS...");
+    /* 2.1 (2026-11-30, P-3): the Gemini tab's recorded certificates,
+     * with Forget (gemini_ui.c; drawn in the tab's modern style). */
+    AppendMenuA(settings, MF_STRING, ID_SETTINGS_GEMINI, "&Gemini...");
+    /* 2.1 (2026-12-01): the WAIS tab's "List documents named in the title
+     * first" check box (suite_config.c,
+     * docs/2026-12-01_WAIS_Title_Promotion_Build.md). */
+    AppendMenuA(settings, MF_STRING, ID_SETTINGS_WAIS, "&WAIS...");
+    /* 2.1 (2026-12-07): the Terminal's scrollback and line rate (suite_config.c). */
+    AppendMenuA(settings, MF_STRING, ID_SETTINGS_TERMINAL, "&Terminal...");
     AppendMenuA(root, MF_POPUP, (UINT_PTR)settings, "&Settings");
     /* The Windows 3.1 Help menu (2026-11-13, Navigator 1.6): Contents,
      * Search for Help on, How to Use Help, as every 3.1 application had
@@ -756,6 +830,7 @@ static int ribbon_label_need(HWND hwnd)
         for (i = 0; i < ID_MODULE_COUNT; i++) {
             SIZE sz;
             const char *t = g_modules[i].button_label;
+            if (g_modules[i].desktop_only) continue;
             if (GetTextExtentPoint32A(dc, t, (int)strlen(t), &sz) && sz.cx > wmax) wmax = sz.cx;
         }
         SelectObject(dc, of);
@@ -797,8 +872,8 @@ static void layout_children(HWND hwnd)
         if (need > BTN_MAX_W) need = BTN_MAX_W;
         for (k = 0; k < (int)(sizeof steps / sizeof steps[0]); k++) {
             g_btn_pad = steps[k][0]; g_btn_gap = steps[k][1];
-            avail = w - 2 * g_btn_pad - (ID_MODULE_COUNT - 1) * g_btn_gap;
-            btn_w = avail / ID_MODULE_COUNT;
+            avail = w - 2 * g_btn_pad - (ribbon_count() - 1) * g_btn_gap;
+            btn_w = avail / ribbon_count();
             if (btn_w >= need) break;
         }
     }
@@ -806,11 +881,16 @@ static void layout_children(HWND hwnd)
     if (btn_w < 48) btn_w = 48;
 
     y_btnbar = 0;
+    {
+    int slot = 0;
     for (i = 0; i < ID_MODULE_COUNT; i++) {
-        int x = g_btn_pad + i * (btn_w + g_btn_gap);
+        int x = g_btn_pad + slot * (btn_w + g_btn_gap);
+        if (!g_hwndButtons[i]) continue;          /* desktop_only: no button */
+        slot++;
         MoveWindow(g_hwndButtons[i],
                    x, y_btnbar + (btnbar - BTN_HEIGHT) / 2,
                    btn_w, BTN_HEIGHT, TRUE);
+    }
     }
 
     y_content = y_btnbar + btnbar;
@@ -864,6 +944,7 @@ static LRESULT CALLBACK SuiteWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
          * the first layout pass has placed them, so nothing flashes at
          * (0,0) before it moves. */
         for (i = 0; i < ID_MODULE_COUNT; i++) {
+            if (g_modules[i].desktop_only) continue;   /* 2.1: ARPANET */
             g_hwndButtons[i] = CreateWindowA("BUTTON", g_modules[i].button_label,
                 WS_CHILD | WS_TABSTOP | BS_OWNERDRAW,
                 0, 0, 100, BTN_HEIGHT, hwnd,
@@ -883,6 +964,7 @@ static LRESULT CALLBACK SuiteWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 SendMessageA(g_hwndTips, WM_SETFONT, (WPARAM)g_w31_font, FALSE);
             for (i = 0; i < ID_MODULE_COUNT; i++) {
                 TOOLINFOA ti;
+                if (!g_hwndButtons[i]) continue;          /* desktop_only */
                 ZeroMemory(&ti, sizeof ti);
                 ti.cbSize   = TTTOOLINFOA_V2_SIZE;
                 ti.uFlags   = TTF_IDISHWND | TTF_SUBCLASS;
@@ -1022,6 +1104,8 @@ static LRESULT CALLBACK SuiteWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         case ID_BTN_CUSEEME:
         case ID_BTN_IRC:
         case ID_BTN_BBS:          /* 2026-11-15, Navigator 1.7 */
+        case ID_BTN_GEMINI:       /* 2026-11-30, Navigator 2.1 */
+        case ID_BTN_DICT:         /* 2026-12-06, Navigator 2.1 */
         case SUITE_ID_HOME: {
             int idx = command_id_to_index(wmId);
             if (idx >= 0) switch_to_module(idx);
@@ -1035,6 +1119,15 @@ static LRESULT CALLBACK SuiteWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             return 0;
         case ID_SETTINGS_BBS:
             suite_config_bbs_dialog(hwnd);
+            return 0;
+        case ID_SETTINGS_GEMINI:
+            gemini_pins_dialog(hwnd);
+            return 0;
+        case ID_SETTINGS_WAIS:
+            suite_config_wais_dialog(hwnd);
+            return 0;
+        case ID_SETTINGS_TERMINAL:
+            suite_config_terminal_dialog(hwnd);
             return 0;
         case ID_HELP_ABOUT:
             suite_about_show(hwnd);
@@ -1083,10 +1176,25 @@ static LRESULT CALLBACK SuiteWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
 /* WinMain.                                                            */
 /* ------------------------------------------------------------------ */
 
+/* The next message, as its window wants it (2026-12-07,
+ * docs/2026-12-07_DICT_Navigator_SiteList_and_Scripts.md). GetMessageA turns
+ * a typed character into a byte of a code page even for a Unicode window, so
+ * Chinese or Japanese accepted from an input method reached the Dictionary's
+ * Word box as question marks. A message for a Unicode window is therefore
+ * taken, translated and dispatched by the W calls; every other window is
+ * served by the A calls as before. 0 at WM_QUIT. */
+static BOOL next_message(MSG *msg, BOOL *wide)
+{
+    while (!PeekMessageA(msg, NULL, 0, 0, PM_NOREMOVE)) WaitMessage();
+    *wide = msg->hwnd && IsWindowUnicode(msg->hwnd);
+    return (*wide ? GetMessageW(msg, NULL, 0, 0) : GetMessageA(msg, NULL, 0, 0)) > 0;
+}
+
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
 {
     WNDCLASSEXA wc;
     MSG msg;
+    BOOL wide;
     INITCOMMONCONTROLSEX icc;
     WSADATA wsaData;
 
@@ -1161,9 +1269,45 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
         return rc;
     }
 
+    /* Navigator 2.1 (2026-11-30): the Gemini tab's headless dump,
+     * --gemini-dump <url> <out-path> [width] (src/gemini_dump.c). The
+     * embedded fonts are loaded first so preformatted rows are measured in
+     * Ubuntu Mono, as the tab draws them. Uses NAV_CONFIG_INI's folder for
+     * the KNOWNHST.INI pin store, as the tab does. */
+    if (lpCmdLine && strstr(lpCmdLine, "--gemini-dump") == lpCmdLine) {
+        extern int gemini_dump_to_file(const char *url, const char *out_path, int width);
+        char  url[2048], outp[1024];
+        int   i, width = 800, rc = 1;
+        const char *p = lpCmdLine + 13;
+        while (*p == ' ' || *p == '\t') p++;
+        for (i = 0; *p && *p != ' ' && *p != '\t' && i < (int)sizeof url - 1; i++) url[i] = *p++;
+        url[i] = 0;
+        while (*p == ' ' || *p == '\t') p++;
+        for (i = 0; *p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n' && i < (int)sizeof outp - 1; i++) outp[i] = *p++;
+        outp[i] = 0;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p) width = atoi(p);
+        if (url[0] && outp[0]) {
+            suite_fonts_init();
+            rc = gemini_dump_to_file(url, outp, width);
+        }
+        WSACleanup();
+        return rc;
+    }
+
     /* Navigator 1.7.1: the update helper (a copy of this exe in the
      * Update folder) waits for Navigator to close, installs, reopens it.
      * No window, no module of Navigator's own is started. */
+    /* B2 (docs/2026-12-06_Document_Viewer_B2.md): the document render
+     * helper, started by docrender_client.c inside an AppContainer with no
+     * capabilities. It renders one PDF over two pipes and nothing else.
+     * Winsock was started above for the whole program; the helper does
+     * not need it, so it is closed before any document byte is read. */
+    if (lpCmdLine && strstr(lpCmdLine, "--doc-render ") == lpCmdLine) {
+        WSACleanup();
+        return docrender_helper_main();
+    }
+
     if (lpCmdLine && strstr(lpCmdLine, "--update-helper") == lpCmdLine) {
         int rc = suite_update_helper_main();
         WSACleanup();
@@ -1287,7 +1431,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
     /* Arm the automatic update check. See ID_TIMER_UPDATE_CHECK. */
     SetTimer(g_hwndMain, ID_TIMER_UPDATE_CHECK, UPDATE_CHECK_DELAY_MS, NULL);
 
-    while (GetMessageA(&msg, NULL, 0, 0)) {
+    while (next_message(&msg, &wide)) {
         HWND focused;
         BOOL focus_in_content;
 
@@ -1325,10 +1469,11 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
         if (!focus_in_content &&
             msg.message != WM_SYSKEYDOWN && msg.message != WM_SYSKEYUP &&
             msg.message != WM_SYSCHAR    && msg.message != WM_SYSDEADCHAR &&
-            IsDialogMessageA(g_hwndMain, &msg))
+            (wide ? IsDialogMessageW(g_hwndMain, &msg) : IsDialogMessageA(g_hwndMain, &msg)))
             continue;
         TranslateMessage(&msg);
-        DispatchMessageA(&msg);
+        if (wide) DispatchMessageW(&msg);
+        else      DispatchMessageA(&msg);
     }
 
     suite_help_quit(NULL);   /* as 3.1 applications did: WinHelp(HELP_QUIT) */

@@ -25,6 +25,7 @@
 #include "suite_res.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define WTB_PANEL_CLASS  "NavWebToolbar"
@@ -41,11 +42,19 @@
 #define DARK    RGB(0, 0, 0)
 
 static HWND g_panel, g_throb;
-static int  g_busy, g_frame;
-/* The globe turns while g_spin is set: from the start of a load until the
- * turn in progress when it ends has come back to frame 0 (the still mark).
- * It never stops part-way (operator, 2026-11-21). */
-static int  g_spin;
+/* Navigator 2.1 (2026-11-30): each throbber keeps its own state (the Gemini
+ * tab has one too), in a throb_state on the window (GWLP_USERDATA).
+ * g_throb stays Retro Web's, the one web_toolbar_set_busy drives, exactly
+ * as before; another tab's comes from web_toolbar_throbber_own and is
+ * driven with web_toolbar_set_busy_for. The globe turns while spin is set:
+ * from the start of a load until the turn in progress when it ends has
+ * come back to frame 0 (the still mark). It never stops part-way
+ * (operator, 2026-11-21). */
+typedef struct { int busy, frame, spin; } throb_state;
+static throb_state *tstate(HWND h)
+{
+    return h ? (throb_state *)GetWindowLongPtrA(h, GWLP_USERDATA) : NULL;
+}
 
 /* ------------------------------------------------------------------ */
 /* Icon shapes. Coordinates 0..24, y down. Return the region (0 = out). */
@@ -711,9 +720,9 @@ static void paint_throbber(HWND h, HDC hdc)
     fill(mem, &r, FACE);
     /* idle is frame 0: the same graphic that moves while loading */
     build_globe(W - 2);
-    if (g_globe[g_frame % GLOBE_FRAMES]) {
+    if (g_globe[(tstate(h) ? tstate(h)->frame : 0) % GLOBE_FRAMES]) {
         HDC src = CreateCompatibleDC(hdc);
-        HGDIOBJ so = SelectObject(src, g_globe[g_frame % GLOBE_FRAMES]);
+        HGDIOBJ so = SelectObject(src, g_globe[(tstate(h) ? tstate(h)->frame : 0) % GLOBE_FRAMES]);
         BitBlt(mem, 1, 1, W - 2, H - 2, src, 0, 0, SRCCOPY);
         SelectObject(src, so);
         DeleteDC(src);
@@ -747,9 +756,11 @@ static LRESULT CALLBACK ThrobberProc(HWND h, UINT m, WPARAM w, LPARAM l)
     }
     case WM_TIMER:
         if (w == WTB_THROB_TIMER) {
-            g_frame = (g_frame + 1) % GLOBE_FRAMES;
-            if (g_frame == 0 && !g_busy) {      /* the turn is complete: rest */
-                g_spin = 0;
+            throb_state *s = tstate(h);
+            if (!s) { KillTimer(h, WTB_THROB_TIMER); return 0; }
+            s->frame = (s->frame + 1) % GLOBE_FRAMES;
+            if (s->frame == 0 && !s->busy) {    /* the turn is complete: rest */
+                s->spin = 0;
                 KillTimer(h, WTB_THROB_TIMER);
             }
             InvalidateRect(h, NULL, FALSE);
@@ -768,23 +779,31 @@ static LRESULT CALLBACK ThrobberProc(HWND h, UINT m, WPARAM w, LPARAM l)
     }
     case WM_DESTROY:
         KillTimer(h, WTB_THROB_TIMER);
-        if (h == g_throb) { g_throb = NULL; g_spin = 0; g_frame = 0; }
+        free(tstate(h));
+        SetWindowLongPtrA(h, GWLP_USERDATA, 0);
+        if (h == g_throb) g_throb = NULL;
         break;
     }
     return DefWindowProcA(h, m, w, l);
 }
 
-void web_toolbar_set_busy(int busy)
+void web_toolbar_set_busy_for(HWND throb, int busy)
 {
+    throb_state *s = tstate(throb);
     busy = busy ? 1 : 0;
-    if (busy == g_busy) return;
-    g_busy = busy;
+    if (!s || busy == s->busy) return;
+    s->busy = busy;
     /* Loading ended: the timer runs on to the end of the turn (WM_TIMER
      * stops it at frame 0). Loading began: turn from where it is, frame 0
      * at rest, or carry on if the last turn is still finishing. */
-    if (!busy || g_spin) return;
-    g_spin = 1;
-    if (g_throb) SetTimer(g_throb, WTB_THROB_TIMER, WTB_THROB_MS, NULL);
+    if (!busy || s->spin) return;
+    s->spin = 1;
+    SetTimer(throb, WTB_THROB_TIMER, WTB_THROB_MS, NULL);
+}
+
+void web_toolbar_set_busy(int busy)
+{
+    web_toolbar_set_busy_for(g_throb, busy);   /* Retro Web's throbber */
 }
 
 /* ------------------------------------------------------------------ */
@@ -816,13 +835,19 @@ HWND web_toolbar_create(HWND content, HINSTANCE hInst)
     }
 }
 
-HWND web_toolbar_throbber(HWND panel)
+HWND web_toolbar_throbber_own(HWND panel)
 {
     HINSTANCE hi = (HINSTANCE)GetWindowLongPtrA(panel, GWLP_HINSTANCE);
-    g_throb = CreateWindowA(WTB_THROB_CLASS, "", WS_CHILD | WS_VISIBLE,
-                            0, 0, WTB_THROB, WTB_THROB, panel,
-                            (HMENU)(INT_PTR)WTB_THROBBER_ID, hi, NULL);
-    if (g_throb && g_spin) SetTimer(g_throb, WTB_THROB_TIMER, WTB_THROB_MS, NULL);
+    HWND h = CreateWindowA(WTB_THROB_CLASS, "", WS_CHILD | WS_VISIBLE,
+                           0, 0, WTB_THROB, WTB_THROB, panel,
+                           (HMENU)(INT_PTR)WTB_THROBBER_ID, hi, NULL);
+    if (h) SetWindowLongPtrA(h, GWLP_USERDATA, (LONG_PTR)calloc(1, sizeof(throb_state)));
     build_globe(WTB_THROB - 2);       /* the frames, once, before the first load */
+    return h;
+}
+
+HWND web_toolbar_throbber(HWND panel)
+{
+    g_throb = web_toolbar_throbber_own(panel);   /* Retro Web's */
     return g_throb;
 }

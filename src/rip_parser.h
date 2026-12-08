@@ -95,6 +95,8 @@ typedef struct RipStats {
     unsigned long download_blocked; /* downloads that did NOT complete  */
     unsigned long tty_cmds;         /* TTY text window group, deferred  */
     unsigned long no_more;          /* RIP_NO_MORE: pages ended (status) */
+    unsigned long resets;           /* RIP_RESET_WINDOWS: pages begun (status) */
+    int           page_ended;       /* RIP_NO_MORE is the later of the two */
     unsigned long unknown_cmds;     /* command char we do not know      */
     unsigned long raw_text_lines;   /* lines routed to the TTY window   */
     unsigned long unsup_fill_pat;   /* fill patterns 02-0B (drawn solid)*/

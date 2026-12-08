@@ -478,6 +478,8 @@ static int rip_exec(RipParser *p, const char *level, char cmd,
     /* ---- screen and window state ---- */
     case '*':                       /* RIP_RESET_WINDOWS */
         rip_parser_reset(p);
+        p->stats.resets++;
+        p->stats.page_ended = 0;
         return 1;
 
     case 'E':                       /* RIP_ERASE_VIEW */
@@ -682,6 +684,7 @@ static int rip_exec(RipParser *p, const char *level, char cmd,
 
     case '#':                       /* RIP_NO_MORE: end of a page */
         p->stats.no_more++;
+        p->stats.page_ended = 1;
         p->stats.tty_cmds++;
         return 0;
 

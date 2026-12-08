@@ -1,0 +1,31 @@
+;; The Newspaper (docs/2026-12-05_Navigator_Newspaper_Module.md).
+;; DRAFT wording, kept minimal: the operator's editorial pass is owed.
+;; Facts from src/newspaper_module.c.
+%map newsp_overview 1800
+%map newsp_trouble 1801
+
+@topic newsp_overview | The Newspaper | Newspaper;The Teletext;newspaper;Electronic Edition;evening edition;print edition;Back Issues;Save PDF;printing the newspaper;older issues | newsp
+The Newspaper shows The Teletext, page by page, in the Navigator window. Open it from The Teletext Newspaper icon on the [[home_overview|Active Desktop]]; it opens on the newest edition.
+
+The Newspaper has no button on the ribbon. To leave it, choose START or any service; the Newspaper keeps its place, so the icon takes you back to the page you were reading.
+
+= Reading
+Turn the pages with the arrows at the bottom of the page, or with the LEFT and RIGHT ARROW keys after clicking the page. The page number is shown at the top right of the window. The buttons at the bottom right of the page change the view and the size.
+
+= Back Issues
+Click **Back Issues** to see the covers of recent editions, newest first, and the print edition. Click a cover to read that issue; press ESC to close the covers without choosing. The last cover, **Older issues...**, opens the full archive in the [[ftp_overview|FTP]] service.
+
+= Saving and Printing
+Click **Save PDF** to save the issue on screen as a PDF file. Click **Print** to print the pages you are reading or the whole issue.
+
+- [[newsp_trouble|Newspaper Troubleshooting]]
+
+@topic newsp_trouble | Newspaper Troubleshooting | Newspaper;troubleshooting;WebView2;cannot open | newsp
+= "WebView2 runtime not installed"
+The Newspaper uses the Microsoft Edge WebView2 Runtime, which is part of Windows 11 and of most Windows 10 computers. If it is missing, the Newspaper says so: install the Evergreen WebView2 Runtime from Microsoft, then open the Newspaper again. Every other part of Navigator works without it.
+
+= "WebView2Loader.dll is missing"
+A file Navigator installs beside itself is missing. Reinstall Teletext Navigator.
+
+= The list of issues could not be read
+The newest edition is still shown, but Back Issues, Save PDF and Print stay off until the Newspaper is opened again.

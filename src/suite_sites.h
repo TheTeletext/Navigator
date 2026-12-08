@@ -18,13 +18,20 @@
  *
  * THE PARSER reads scheme://host[:port][path] for the schemes Navigator
  * knows: telnet, ws, wss, gopher, http, ftp, irc, ircs, news (nntp is
- * the same scheme), snews (nntps is the same scheme). The scheme is
+ * the same scheme), snews (nntps is the same scheme), wais (Navigator 2.1,
+ * RFC 1738 section 3.9: wais://host[:port]/database), dict (RFC 2229;
+ * dict_client.c reads the rest of such an address), webster (a name for
+ * this table only: no such address was ever registered). The scheme is
  * matched without regard to case; the host and the path are kept EXACTLY
  * as written, because a path can carry a case-sensitive service URL (the
  * Minitel gateway's "?url=https://..." value) and percent-encoded bytes,
  * which are passed through untouched. Default ports: telnet 23, ws 80,
  * wss 443, gopher 70, http 80, ftp 21, irc 6667, ircs 6697, news 119,
- * snews 563.
+ * snews 563, wais 210, dict 2628, webster 2627.
+ *
+ * wais:// also yields the DATABASE: the first path segment, without its
+ * '/', up to the next '/', '?' or '#' ("wais://host:210/wikipedia" gives
+ * "wikipedia"). The path itself is still kept exactly as written.
  *
  * irc:// also yields the CHANNEL, without its '#': from a "/name" path or
  * a "#name" fragment ("irc://host/retro", "irc://host/#retro" and
@@ -73,6 +80,11 @@ extern "C" {
 #define SITES_SCHEME_IRCS    8   /* recognized, unsupported (no TLS)       */
 #define SITES_SCHEME_NEWS    9   /* news:// and nntp://                    */
 #define SITES_SCHEME_SNEWS  10   /* snews:// and nntps://; unsupported     */
+#define SITES_SCHEME_WAIS   11   /* wais:// (Navigator 2.1, the WAIS tab)  */
+#define SITES_SCHEME_GEMINI 12   /* gemini:// (Navigator 2.1, the Gemini tab; TLS
+                                    through suite_tls, port 1965)             */
+#define SITES_SCHEME_DICT   13   /* dict:// (Navigator 2.1, the Dictionary tab) */
+#define SITES_SCHEME_WEBSTER 14  /* the Dictionary tab's Webster mode (2.1)  */
 
 /* suite_sites_parse results. */
 #define SITES_OK           0   /* parsed; the scheme is supported            */
@@ -85,6 +97,7 @@ extern "C" {
 #define SITES_HOST_MAX  256
 #define SITES_PATH_MAX  1024
 #define SITES_CHANNEL_MAX 201
+#define SITES_DATABASE_MAX 128
 
 typedef struct suite_site_addr {
     int  scheme;                 /* SITES_SCHEME_*                          */
@@ -96,6 +109,8 @@ typedef struct suite_site_addr {
     int  path_rewritten;         /* 1 when "/url=" became "/?url="          */
     char channel[SITES_CHANNEL_MAX]; /* irc and ircs: the channel without
                                     its '#'; "" when none was named         */
+    char database[SITES_DATABASE_MAX]; /* wais: the database; "" when the
+                                    address named none                       */
 } suite_site_addr_t;
 
 /* Parse an address. Leading and trailing blanks are ignored. Returns one
@@ -126,7 +141,11 @@ int suite_sites_default_port(int scheme);
 #define SITES_TAB_FTP      4
 #define SITES_TAB_IRC      5   /* 2c: The Teletext + Libera.Chat          */
 #define SITES_TAB_NEWS     6   /* 2c: The Teletext + three, with wildmats */
-#define SITES_TAB_COUNT    7
+#define SITES_TAB_WAIS     7   /* Navigator 2.1: the WAIS tab's Sources   */
+#define SITES_TAB_GEMINI   8   /* Navigator 2.1: the Gemini tab's Sites    */
+#define SITES_TAB_DICT     9   /* Navigator 2.1: the Dictionary tab's Sites */
+#define SITES_TAB_WEBSTER 10   /* Navigator 2.1: the same, in Webster mode  */
+#define SITES_TAB_COUNT    11
 
 typedef struct suite_site {
     const char *label;     /* what the list shows */

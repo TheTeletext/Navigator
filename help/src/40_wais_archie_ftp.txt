@@ -23,15 +23,17 @@ WAIS carried its searches in {{gl_z3950|Z39.50-1988}}, the American national sta
 The Teletext runs a live WAIS server with the original WAIS protocol. To our knowledge, it is the only publicly accessible production WAIS server using the original WAIS protocol, derived from Z39.50-1988, in operation in the world today. It is not a preserved relic but a working search service attached to a news operation: a ranked full-text search of The Teletext's articles.
 
 = WAIS in Navigator
-The WAIS service is a native WAIS client. It speaks Z39.50-1988 (Version 1), the protocol of the original WAIS servers, with client code from freeWAIS-sf 2.2.14. It is set up for The Teletext's server, wais.teletext.ca, port 210, database teletext.
+The WAIS service is a native WAIS client. It speaks Z39.50-1988 (Version 1), the protocol of the original WAIS servers, with client code from freeWAIS-sf 2.2.14.
+
+In WAIS, the databases you could search were called sources. Navigator's **Sources** list holds The Teletext's four: Wikipedia, CIA World Factbook, World News, and The Teletext, with The Teletext's own articles. It starts on Wikipedia.
 
 - [[wais_connect|Connecting to a WAIS Server]]
 - [[wais_settings|WAIS Settings]]
 - [[wais_usage|Searching and Reading Documents]]
 - [[wais_trouble|WAIS Troubleshooting]]
 
-@topic wais_connect | Connecting to a WAIS Server | WAIS;connecting;Connect button;server;port;database | wais
-1. Check the **Server** box (wais.teletext.ca), the **Port** box (210) and the **Database** box (teletext).
+@topic wais_connect | Connecting to a WAIS Server | WAIS;connecting;Connect button;Sources;source;server;port;database | wais
+1. Choose a source in the **Sources** list. This fills in the **Server**, **Port** and **Database** boxes; it does not connect. Or type a server, port and database yourself.
 2. Choose **Connect**.
 
 Navigator checks that the server can be searched:
@@ -40,42 +42,53 @@ Navigator checks that the server can be searched:
 - It sends the Z39.50-1988 initialization, and waits 3 seconds for the answer.
 - It runs a test search in the database you named.
 
-While it checks, the status bar shows "Connecting..." and the button reads Disconnect but is dimmed; the check cannot be stopped. When the test search succeeds, the status bar shows "Connected to" and the server and database. The Search box, the Doc # box and their buttons become available, and Server, Port and Database are locked.
+While it checks, the status bar shows "Connecting..." and the button reads Disconnect but is dimmed; the check cannot be stopped. When the test search succeeds, the status bar shows "Connected to" and the server and database. The **Tell me about** box turns white and RUN becomes available, and Sources, Server, Port and Database are locked. Until then the box is grey and nothing can be typed in it.
 
 WAIS keeps no connection open: each search and each document you read opens a connection of its own. "Connected" means that the server and database answered the check.
 
-To disconnect, choose **Disconnect**. Nothing is sent to the server; Navigator stops any search in progress and clears the Search box, the Doc # box and the results.
+To disconnect, choose **Disconnect**. Nothing is sent to the server; Navigator stops any search in progress and clears the results. Your words stay in the Tell me about box, grey, until you connect again, to the same database or another; then press ENTER to search for them there.
 
 @topic wais_settings | WAIS Settings | WAIS;settings;server;port;database | wais
+- **Sources**: The Teletext's WAIS sources. Choosing one fills in the three boxes below. When the boxes name one of the sources, the list shows it; otherwise the list is blank.
 - **Server**: the WAIS server's name. The Teletext's is wais.teletext.ca.
 - **Port**: 210, the usual WAIS port.
-- **Database**: the database to search on that server. The Teletext's is teletext.
+- **Database**: the database to search on that server: wikipedia, factbook, news or teletext at The Teletext.
 
 These can be changed only while you are disconnected. They are kept when you choose another service, but not after Navigator closes.
 
 The line **Protocol: Z39.50-1988** names the protocol; it cannot be changed.
 
-@topic wais_usage | Searching and Reading Documents | WAIS;searching;search words;score;reading a document;Doc #;View | wais
+@topic wais_usage | Searching and Reading Documents | WAIS;searching;search words;score;lamps;title first;reading a document;Tell me about;RUN;View;Save;Back;Forward | wais
 = Searching
-1. Type one or more words in the **Search** box.
-2. Press ENTER or choose **Search**.
+1. Type one or more words in the **Tell me about** box.
+2. Press ENTER or choose **RUN**.
 
 The status bar shows "Searching...", then "Search: Done" and the number of documents. The server returns at most 40.
 
-The results begin with "Search Response:" and the number of records returned. Each document then has one line: its number, a bar of up to nine solid blocks showing its score (the server's own measure of how well it matches; a longer bar is a better match), and its headline, or "(no title)" if it has none.
+Each document has one line in the list:
+
+- **Score**: ten lamps. The best match in the list lights all ten, and each of the others its share of them. The score is the server's own measure of how well a document matches. It compares the documents of one search, not of different searches.
+- **Type**: a picture of the kind of document. Text documents show a page.
+- **Title**: the document's headline, or "(no title)".
+
+The first document is selected when the list arrives. Click another to select it, or press UP ARROW or DOWN ARROW. The status bar shows its type, title and size.
+
+**Documents named in the title first.** When this is on (Settings > WAIS...), results whose headline matches your search are listed first: a document whose title is exactly your search word appears at the top, then documents whose titles contain all your words, then the rest in the server's own order. WAIS ranks on a document's whole text, not its title, so the article named after your search is not otherwise guaranteed to be first. Turn it off to see the server's unaltered ranking. The relevance lamps always reflect the server's own score, so a title match the server rated weak still shows few lamps.
 
 = Reading a document
-1. Type the document's number in the **Doc #** box.
-2. Press ENTER or choose **View**.
+Double-click a document, or select it and press ENTER or choose **View**.
 
-The status bar shows how much of the document has arrived, then "Document: Done". The document replaces the results in the window. A document is read up to its full length, at most one megabyte.
+The status bar shows how much of the document has arrived, then "Document: Done". The document replaces the list. A document is read up to its full length, at most one megabyte.
 
-Choose **<** to go back from the document to the results, and **>** to go forward to the last document again.
+Choose **Back** to return to the list, with the same document selected, and **Forward** to show the document again.
+
+= Saving a document
+Select a document and choose **Save**. Navigator proposes a file name from the title, in your Downloads directory; change either if you wish, and choose OK. The document is saved as a text file.
 
 = Moving and copying
-- UP ARROW, DOWN ARROW, PAGE UP and PAGE DOWN scroll the window even while you are typing in a box.
+- UP ARROW, DOWN ARROW, PAGE UP and PAGE DOWN move through the list, or scroll the document, even while you are typing in a box.
 - ESC stops a search or a document that is arriving.
-- To copy, select text in the window and press CTRL+C, or click with the right mouse button and choose Copy. CTRL+A selects everything.
+- To copy from a document, select text and press CTRL+C, or click with the right mouse button and choose Copy. CTRL+A selects everything.
 
 Only one search or document can be in progress at a time.
 
@@ -90,10 +103,13 @@ The server did not accept a connection on that port within 3 seconds. Check the 
 Something answered on that port, but not a WAIS server.
 
 = "Database" ... "not found"
-The server does not have a database of that name. The Teletext's database is teletext, in lower case.
+The server does not have a database of that name. The Teletext's are wikipedia, factbook, news and teletext, in lower case; the Sources list fills them in for you.
 
-= "Run a search first." or "Enter a Doc # from 1 to" a number
-Search before reading, and use a number from the results.
+= "Select a document first."
+Search, then select a document in the list before you choose View or Save.
+
+= "Could not save" a file
+The file could not be written there: the disk may be full, or the folder may not be yours to write in. Choose another folder.
 
 = "WAIS is busy: press Esc to cancel."
 A search or a document is still arriving. Wait, or press ESC.

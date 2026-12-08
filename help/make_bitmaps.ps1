@@ -12,8 +12,10 @@ $root = Split-Path $PSScriptRoot
 $out = Join-Path $PSScriptRoot "src"
 $map = [ordered]@{
     start = "HOME"; ripscrip = "RIPSCRIP"; bbs = "BBS"; nabu = "NABU"; videotex = "VIDEOTEX"; web = "WEB";
-    gopher = "GOPHER"; arpanet = "ARPANET"; wais = "WAIS"; archie = "ARCHIE"; ftp = "FTP";
-    newsgroups = "NEWSGRPS"; irc = "IRC"; cuseeme = "CUSEEME"; terminal = "TERMINAL"; gwbasic = "GWBASIC"
+    gopher = "GOPHER"; gemini = "GEMINI"; arpanet = "ARPANET"; wais = "WAIS"; archie = "ARCHIE"; ftp = "FTP";
+    newsgroups = "NEWSGRPS"; irc = "IRC"; cuseeme = "CUSEEME"; terminal = "TERMINAL"; gwbasic = "GWBASIC";
+    dictionary = "DICTNRY";   # 2026-12-06: the Dictionary tab
+    newspaper = "NEWSPAPR"    # 2026-12-05: the Newspaper window (its desktop icon)
 }
 foreach ($k in $map.Keys) {
     $src = Join-Path $root "assets\w31icons\$k.bmp"

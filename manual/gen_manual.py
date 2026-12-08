@@ -25,8 +25,8 @@ DPI = 160            # every screenshot at the same scale: 160 pixels to the inc
 CHAPTERS = [
     ("intro", None), ("install", None), ("general", "Getting Started"),
     ("home", None), ("rip", None), ("bbs", None), ("nabu", None), ("vtx", None), ("web", None),
-    ("gopher", None), ("arpa", None), ("wais", None), ("archie", None), ("ftp", None),
-    ("news", None), ("irc", None), ("cusm", None), ("term", None), ("gwb", None),
+    ("gopher", None), ("gemi", None), ("arpa", None), ("wais", None), ("archie", None), ("ftp", None),
+    ("news", None), ("irc", None), ("cusm", None), ("term", None), ("dict", None), ("gwb", None), ("newsp", None), ("doc", None),
     ("helpuse", None), ("howto", None),
 ]
 MERGE = {"howto": "helpuse"}   # the viewer's How to Use Help joins the Help chapter

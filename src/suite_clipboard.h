@@ -45,6 +45,11 @@ int   suite_clipboard_put_wtext(HWND owner, const wchar_t *text);
  * menu and the clipboard are shared). Web and Newsgroups use it. */
 #define SUITE_CTX_COPY        1
 #define SUITE_CTX_SELECT_ALL  2
+#define SUITE_CTX_SAVE_LINK   3
+/* The same with "Save link as..." above (the Web tab, 2026-12-06): on_link 1
+ * = the pointer is on a link, 0 = it is not (grayed), -1 = no such item. */
+int   suite_clipboard_link_menu(HWND owner, int x, int y,
+                                int can_copy, int can_select_all, int on_link);
 int   suite_clipboard_context_menu(HWND owner, int x, int y,
                                    int can_copy, int can_select_all);
 

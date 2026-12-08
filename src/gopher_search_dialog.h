@@ -65,6 +65,20 @@ int gopher_prompt_dialog_show_sites(HWND parent_top_level,
                                     int sites_tab,
                                     char **out_query);
 
+/* Navigator 2.1 (the Gemini tab): as above (sites_tab -1 = no list), and
+ * password = a masked field (Gemini status 11, sensitive input), utf8 =
+ * the answer read as Unicode and returned in UTF-8 (a Gemini query may be
+ * in any script). Same return contract. */
+int gopher_prompt_dialog_show_ex(HWND parent_top_level,
+                                 const char *caption,
+                                 const char *item_display,
+                                 const char *context_line,
+                                 const char *initial_text,
+                                 int sites_tab,
+                                 int password,
+                                 int utf8,
+                                 char **out_query);
+
 #ifdef __cplusplus
 }
 #endif

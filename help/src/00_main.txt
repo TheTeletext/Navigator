@@ -13,7 +13,7 @@
 ;; ribbon icon, shown in the title of every topic of that service.
 %bitmap TTLOGO.BMP HOME.BMP RIPSCRIP.BMP BBS.BMP NABU.BMP VIDEOTEX.BMP WEB.BMP GOPHER.BMP
 %bitmap ARPANET.BMP WAIS.BMP ARCHIE.BMP FTP.BMP NEWSGRPS.BMP IRC.BMP CUSEEME.BMP
-%bitmap TERMINAL.BMP GWBASIC.BMP
+%bitmap TERMINAL.BMP DICTNRY.BMP GWBASIC.BMP NEWSPAPR.BMP GEMINI.BMP
 %seqicon general TTLOGO.BMP
 %seqicon home HOME.BMP
 %seqicon rip RIPSCRIP.BMP
@@ -22,6 +22,7 @@
 %seqicon vtx VIDEOTEX.BMP
 %seqicon web WEB.BMP
 %seqicon gopher GOPHER.BMP
+%seqicon gemi GEMINI.BMP
 %seqicon arpa ARPANET.BMP
 %seqicon wais WAIS.BMP
 %seqicon archie ARCHIE.BMP
@@ -30,7 +31,10 @@
 %seqicon irc IRC.BMP
 %seqicon cusm CUSEEME.BMP
 %seqicon term TERMINAL.BMP
+%seqicon dict DICTNRY.BMP
 %seqicon gwb GWBASIC.BMP
+%seqicon newsp NEWSPAPR.BMP
+%seqicon doc WEB.BMP
 %map contents 1
 %map nav_window 10
 %map nav_ribbon 11
@@ -40,7 +44,7 @@
 %map nav_help 15
 
 @topic contents | Teletext Navigator Help Contents | contents;help contents;index;Teletext Navigator | | TTLOGO.BMP
-Teletext Navigator connects your computer to the information services of The Teletext the way the networks of the 1980s and 1990s reached them: by bulletin board, videotex, Gopher, WAIS, Archie, FTP, Netnews, IRC and more. Each service has its own tab on the ribbon.
+Teletext Navigator connects your computer to the information services of The Teletext the way the networks of the 1980s and 1990s reached them: by bulletin board, videotex, Gopher, WAIS, Archie, FTP, Netnews, IRC and more. Most services have a button on the ribbon; three open from the [[home_overview|Active Desktop]].
 
 To learn how to use Help, press F1 in this window, or choose How to Use Help from the Help menu.
 
@@ -68,6 +72,8 @@ To learn how to use Help, press F1 in this window, or choose How to Use Help fro
 
 {bmc GOPHER.BMP} [[gopher_overview|Gopher]]
 
+{bmc GEMINI.BMP} [[gemini_overview|Gemini]]
+
 {bmc ARPANET.BMP} [[arpa_overview|ARPANET]]
 
 {bmc WAIS.BMP} [[wais_overview|WAIS]]
@@ -84,7 +90,13 @@ To learn how to use Help, press F1 in this window, or choose How to Use Help fro
 
 {bmc TERMINAL.BMP} [[term_overview|Terminal]]
 
+{bmc DICTNRY.BMP} [[dict_overview|Dictionary]]
+
 {bmc GWBASIC.BMP} [[gwb_overview|GW-BASIC]]
+
+{bmc NEWSPAPR.BMP} [[newsp_overview|The Newspaper]]
+
+{bmc WEB.BMP} [[doc_overview|Documents: PDF and DjVu]]
 
 = Reference
 - [[glossary|Glossary]]
@@ -93,8 +105,8 @@ To learn how to use Help, press F1 in this window, or choose How to Use Help fro
 The Navigator window has five parts, from top to bottom:
 
 - The **title bar**, with the Control-menu box at the left and the Minimize and Maximize buttons at the right.
-- The **menu bar**, with the File and Help menus.
-- The **ribbon**, a row of buttons, one for each service. See [[nav_ribbon|Choosing a Service: the Ribbon]].
+- The **menu bar**, with the File, Settings and Help menus.
+- The **ribbon**, a row of buttons, one for each service except ARPANET, The Newspaper and GW-BASIC, which open from the Active Desktop. See [[nav_ribbon|Choosing a Service: the Ribbon]].
 - The **work area**, where the chosen service is shown.
 - The **status bar**, which reports what the service is doing. See [[nav_status|The Status Bar]].
 
@@ -111,15 +123,18 @@ When you choose another service, the one you leave keeps its place: its screen, 
 - {{gl_nabu|NABU}} stops its machine or its serial bridge when you leave it.
 - GW-BASIC pauses its machine and its sound, and resumes them when you return, with your program still in memory.
 
-The [[home_overview|Active Desktop]], shown when Navigator starts and opened by START, the first button on the ribbon, has an icon for every other service, and the Channel Bar.
+The [[home_overview|Active Desktop]], shown when Navigator starts and opened by START, the first button on the ribbon, has the Channel Bar, and an icon for each of the three services without a ribbon button: [[arpa_overview|ARPANET]], [[newsp_overview|The Newspaper]] and [[gwb_overview|GW-BASIC]].
 
-@topic nav_menus | Menu Commands | menus;File menu;Settings menu;Help menu;Exit;Configuration;BBS settings;About | general
+@topic nav_menus | Menu Commands | menus;File menu;Settings menu;Help menu;Exit;Configuration;BBS settings;Gemini settings;WAIS settings;Terminal settings;About | general
 = File menu
 - **Exit** closes Navigator. Any connection that is open is closed.
 
 = Settings menu
 - **Configuration** sets where Navigator saves the files it downloads without asking. See [[nav_config|Configuration]].
 - **BBS** turns the BBS service's modem handshake on or off: the dialing window and the sound of the modems before the board is called. See [[bbs_modem|The Modem Handshake]].
+- **Gemini** lists your Gemini identities and the certificates Navigator has recorded. See [[gemini_identities|Identities]] and [[gemini_pins|Recorded Certificates]].
+- **WAIS** chooses whether documents named in the title are listed first. See [[wais_usage|Searching and Reading Documents]].
+- **Terminal** sets the Terminal's scrollback and the modem speed at which it shows answers. See [[term_settings|Terminal Settings]].
 
 = Help menu
 - **Contents** opens this Help at its Contents.
@@ -196,10 +211,12 @@ Choose a term to see its definition.
 - {{gl_codec|codec}}
 - {{gl_cuseeme|CU-SeeMe}}
 - {{gl_dns|DNS name}}
+- {{gl_dict|DICT}}
 - {{gl_ega|EGA}}
 - {{gl_finger|Finger}}
 - {{gl_ftp|FTP}}
 - {{gl_ftpmail|FTP-Mail}}
+- {{gl_gemini|Gemini}}
 - {{gl_gopher|Gopher}}
 - {{gl_host|host}}
 - {{gl_irc|IRC}}
@@ -217,5 +234,6 @@ Choose a term to see its definition.
 - {{gl_telnet|Telnet}}
 - {{gl_vt220|VT220}}
 - {{gl_wais|WAIS}}
+- {{gl_webster|webster}}
 - {{gl_z3950|Z39.50-1988}}
 - {{gl_zmodem|Zmodem}}

@@ -33,7 +33,12 @@
  *
  * Every view (menu or document) is a refcounted GopherView that keeps its
  * items, bar and scroll; history holds views, not URL strings, so a search
- * result comes back exactly (B1 of the report). Fetches run on a worker
+ * is asked again with its words (B1 of the report). Since 2026-12-06
+ * (operator, docs/2026-12-06_Navigator_NoCache_Fresh_Fetch.md) Back and Up
+ * FETCH the view again and show what the server sends now, with the bar and
+ * the scroll where they were; until then they showed the kept copy. The one
+ * kept copy still shown is the answer to a form, which is never sent twice.
+ * Fetches run on a worker
  * thread; results return via PostMessage; Stop closes the socket (D3).
  *
  * Gopher+ (2026-11-22, docs/2026-11-22_GOPHER_PLUS_PHASE2.md). Only an item
@@ -52,6 +57,8 @@
  */
 
 #include "gopher_module.h"
+#include "glyph_text.h"    /* letters Ubuntu Mono lacks (2026-12-06) */
+#include "dict_module.h"   /* dict:// items and addresses */
 #include "suite_res.h"   /* IDB_W31_GT_* */
 #include "gopher_protocol.h"
 #include "gophermap.h"
@@ -206,6 +213,8 @@ typedef struct GopherView {
 #define GFETCH_CHILD    0   /* opened from the current view: a level down   */
 #define GFETCH_ROOT     1   /* Home, Go To, a Web-tab link: a new burrow     */
 #define GFETCH_REFRESH  2   /* reload the current view in place              */
+#define GFETCH_BACK     3   /* reload the last view on the Back stack, go there */
+#define GFETCH_UP       4   /* reload the current view's parent, go there     */
 
 typedef struct GopherFetchResult {
     char            *host;
@@ -218,7 +227,7 @@ typedef struct GopherFetchResult {
     size_t           size;
     int              mode;            /* GFETCH_*                             */
     GopherView      *parent;          /* GFETCH_CHILD: a reference, or NULL   */
-    GopherView      *target;          /* GFETCH_REFRESH: the view reloaded    */
+    GopherView      *target;          /* GFETCH_REFRESH, _BACK, _UP: the view reloaded */
     int              err_code;        /* 0 on success */
     char             err_msg[256];
     /* Gopher+ (2026-11-22). request = the whole wire request (selector,
@@ -302,9 +311,21 @@ static BOOL    g_tip_icon = FALSE;   /* Part B: over the row's Gopher+ icon */
 static wchar_t g_tip_text[2048];
 
 /* Row metric cache. Computed in WM_PAINT once per redraw via GetTextMetrics. */
-static int g_row_h    = 22;
-static int g_icon_w   = 28;
-static int g_indent_i = 28;
+static int g_row_h    = 26;     /* a line of text; in a menu, an info line too */
+static int g_char_w   = 11;
+static int g_icon_w   = 40;     /* the type icon's column                    */
+
+/* A menu's rows are of two heights since 2026-12-06 (operator: the icons at
+ * twice their size, docs/2026-12-06_Navigator_Gopher_Icons_and_Protocol_Audit.md):
+ * a row with an icon is GICON_ROW tall, an info line keeps the height of its
+ * text, so boxes drawn with characters stay as close as they were. g_tops[i] is
+ * where row i begins, below the 8 px margin; g_tops[g_items_n] where the last
+ * one ends. */
+#define GICON_SRC   16          /* the bitmaps                               */
+#define GICON_SZ    32          /* on screen: every pixel doubled, no blur   */
+#define GICON_ROW   (GICON_SZ + 2)
+static int *g_tops = NULL;
+static int  g_tops_cap = 0;
 
 /* Vertical scroll. */
 static int g_scroll_y = 0;
@@ -350,7 +371,7 @@ static void gopher_render_clear(void);
 static void gopher_update_nav_buttons(void);
 static void gopher_open_current(void);
 static void gopher_set_cur(int idx, BOOL announce);
-static void gopher_open_image_viewer(const char *title,
+static int  gopher_open_image_viewer(const char *title,
                                      const char *bytes, size_t n);
 static int  gopher_save_binary_dialog(HWND owner, const char *suggested,
                                       const char *bytes, size_t n);
@@ -587,6 +608,47 @@ static void gopher_update_title(void)
 }
 
 /* Remember where the reader is in the view being left. */
+static int menu_row_h(char type)
+{
+    int h = gopher_type_is_selectable(type) ? GICON_ROW : g_row_h;
+    return h > g_row_h ? h : g_row_h;
+}
+
+/* Where each row of the menu on show begins. Called when a view is shown
+ * and at every paint (the font's height is known only then). */
+static void menu_rows_build(void)
+{
+    int i, y = 0;
+    if (g_items_n + 1 > g_tops_cap) {
+        int *n = (int *)realloc(g_tops, (size_t)(g_items_n + 64) * sizeof(int));
+        if (!n) return;
+        g_tops = n;
+        g_tops_cap = g_items_n + 64;
+    }
+    for (i = 0; i < g_items_n; i++) { g_tops[i] = y; y += menu_row_h(g_items[i].type); }
+    g_tops[g_items_n] = y;
+}
+
+static int menu_row_top(int i)
+{
+    if (!g_tops || g_items_n + 1 > g_tops_cap) return i * g_row_h;
+    if (i < 0) i = 0;
+    return g_tops[i < g_items_n ? i : g_items_n];
+}
+
+/* The row at y (below the margin): before the first = -1, after the last =
+ * g_items_n. */
+static int menu_row_at(int y)
+{
+    int lo = 0, hi = g_items_n;
+    if (y < 0) return -1;
+    while (lo < hi) {                    /* the first row that ends after y */
+        int mid = (lo + hi) / 2;
+        if (menu_row_top(mid + 1) > y) hi = mid; else lo = mid + 1;
+    }
+    return lo;
+}
+
 static void view_save_state(void)
 {
     if (g_view) g_view->scroll_y = g_scroll_y;
@@ -600,6 +662,7 @@ static void view_show(GopherView *v)
     g_view_mode = v ? v->mode : GVIEW_MENU;
     g_items     = v ? v->items : NULL;
     g_items_n   = v ? v->items_n : 0;
+    menu_rows_build();
     g_text_body = v ? v->text : NULL;
     g_text_n    = v ? v->text_n : 0;
     g_scroll_y  = v ? v->scroll_y : 0;
@@ -632,31 +695,54 @@ static void history_push_back(GopherView *v)
     g_back_stack[g_back_n++] = v;
 }
 
-/* Back: the previous view in time; the one left is let go (no Forward). */
-static void gopher_go_back(void)
+static void gopher_refetch(GopherView *v, int mode);
+
+/* Show the last view on the Back stack; the one left is let go (no Forward). */
+static void view_move_back(void)
 {
-    GopherView *old;
-    if (g_back_n <= 0 || gopher_user_busy()) return;
-    gopher_prefetch_drop();
+    GopherView *old = g_view;
     view_save_state();
-    old = g_view;
     view_show(g_back_stack[--g_back_n]);
     g_back_stack[g_back_n] = NULL;
     view_release(old);
-    gopher_set_status("Back");
 }
 
-/* Up: the menu this view was opened from; this one goes on Back. */
-static void gopher_go_up(void)
+/* Show the menu this view was opened from; this one goes on Back. */
+static void view_move_up(void)
 {
-    GopherView *p;
-    if (!g_view || !g_view->parent || gopher_user_busy()) return;
-    gopher_prefetch_drop();
+    GopherView *p = view_ref(g_view->parent);
     view_save_state();
-    p = view_ref(g_view->parent);
     history_push_back(g_view);
     view_show(p);
-    gopher_set_status("Up");
+}
+
+/* Back: the previous view in time, fetched again (2026-12-06). The move is
+ * made when the answer is here (gopher_on_fetch_done): if the server cannot
+ * be reached, or Stop is pressed, the reader stays where he is. */
+static void gopher_go_back(void)
+{
+    if (g_back_n <= 0 || gopher_user_busy()) return;
+    if (g_back_stack[g_back_n - 1]->form_result) {
+        /* never re-post a submitted form (history rule, 2026-11-22) */
+        gopher_prefetch_drop();
+        view_move_back();
+        gopher_set_status("This page is the server's answer to a form; it was not sent again.");
+        return;
+    }
+    gopher_refetch(g_back_stack[g_back_n - 1], GFETCH_BACK);
+}
+
+/* Up: the menu this view was opened from, fetched again, likewise. */
+static void gopher_go_up(void)
+{
+    if (!g_view || !g_view->parent || gopher_user_busy()) return;
+    if (g_view->parent->form_result) {
+        gopher_prefetch_drop();
+        view_move_up();
+        gopher_set_status("This page is the server's answer to a form; it was not sent again.");
+        return;
+    }
+    gopher_refetch(g_view->parent, GFETCH_UP);
 }
 
 /* ---------- selection model (polish, 2026-05-22) ---------- */
@@ -949,7 +1035,7 @@ static int gopher_item_is_openable(const GopherItem *it)
  * ref51 + ref52 for the icons: a column LEFT of the type icon, only on a
  * menu that lists at least one Gopher+ item (a '+' or '?' marker); a plain
  * menu has no column and is drawn exactly as before (g_plus_col 0). */
-#define GP_COL_W   20      /* the 16 px icon and a 4 px gap                */
+#define GP_COL_W   (GICON_SZ + 6)   /* the icon and a gap                  */
 static int g_plus_col = 0; /* this paint's column width: 0 or GP_COL_W     */
 
 static int view_is_plus_menu(const GopherView *v)
@@ -1053,7 +1139,23 @@ static void gp_blit(HDC hdc, int id, int x, int y)
     if (!bmp) return;
     mem = CreateCompatibleDC(hdc);
     old = SelectObject(mem, bmp);
-    BitBlt(hdc, x, y, 16, 16, mem, 0, 0, SRCCOPY);
+    SetStretchBltMode(hdc, COLORONCOLOR);          /* pixels doubled, as the desktop's icons */
+    StretchBlt(hdc, x, y, GICON_SZ, GICON_SZ, mem, 0, 0, GICON_SRC, GICON_SRC, SRCCOPY);
+    SelectObject(mem, old);
+    DeleteDC(mem);
+}
+
+/* The type icon, doubled the same way, its #C0C0C0 pixels left out. */
+static void gt_blit(HDC hdc, int id, int x, int y)
+{
+    HBITMAP bmp = id ? w31_icon(id) : NULL;
+    HDC     mem;
+    HGDIOBJ old;
+    if (!bmp) return;
+    mem = CreateCompatibleDC(hdc);
+    old = SelectObject(mem, bmp);
+    SetStretchBltMode(hdc, COLORONCOLOR);
+    TransparentBlt(hdc, x, y, GICON_SZ, GICON_SZ, mem, 0, 0, GICON_SRC, GICON_SRC, W31_FACE);
     SelectObject(mem, old);
     DeleteDC(mem);
 }
@@ -1077,8 +1179,7 @@ static int gopher_text_emit_utf8(HDC hdc, int x, int y,
         wbuf[wn] = 0;
         SetTextColor(hdc, text_color);
         if (transparent) SetBkMode(hdc, TRANSPARENT);
-        TextOutW(hdc, x, y, wbuf, wn);
-        GetTextExtentPoint32W(hdc, wbuf, wn, &sz);
+        sz.cx = gt_text_out(hdc, x, y, wbuf, wn);
         free(wbuf);
     }
     return sz.cx;
@@ -1133,11 +1234,9 @@ static void gopher_paint_line_with_selection(HDC hdc, int x, int y,
         if (wn > 0) {
             wbuf = (wchar_t *)malloc((size_t)(wn + 1) * sizeof(wchar_t));
             if (wbuf) {
-                SIZE sz;
                 MultiByteToWideChar(CP_UTF8, 0, utf8 + sel_start, (int)span, wbuf, wn);
                 wbuf[wn] = 0;
-                GetTextExtentPoint32W(hdc, wbuf, wn, &sz);
-                span_px = sz.cx;
+                span_px = gt_text_width(hdc, wbuf, wn);
             }
         }
         if (span_px > 0 && g_f3_sel_brush) {
@@ -1151,7 +1250,7 @@ static void gopher_paint_line_with_selection(HDC hdc, int x, int y,
         if (wbuf) {
             SetTextColor(hdc, GOPHER_COL_BG);
             SetBkMode   (hdc, TRANSPARENT);
-            TextOutW(hdc, cx, y, wbuf, wn);
+            gt_text_out(hdc, cx, y, wbuf, wn);
             free(wbuf);
         }
         cx += span_px;
@@ -1175,7 +1274,7 @@ static int gopher_total_height(void)
         return lines * g_row_h + 16;
     } else {
         if (g_items_n <= 0) return g_row_h;
-        return g_items_n * g_row_h + 16;
+        return menu_row_top(g_items_n) + 16;
     }
 }
 
@@ -1210,8 +1309,9 @@ static void gopher_paint_menu(HDC hdc, RECT *rc)
     old_font = (HFONT)SelectObject(hdc, g_hFontMono ? g_hFontMono : g_hFontUI);
     GetTextMetrics(hdc, &tm);
     g_row_h    = tm.tmHeight + 4;
-    g_icon_w   = tm.tmAveCharWidth * 3;
-    g_indent_i = tm.tmAveCharWidth * 3;
+    g_char_w   = tm.tmAveCharWidth;
+    g_icon_w   = GICON_SZ + 8;
+    menu_rows_build();
     /* Part B: the Gopher+ column, only on a Gopher+ menu */
     g_plus_col = view_is_plus_menu(g_view) ? GP_COL_W : 0;
 
@@ -1220,9 +1320,11 @@ static void gopher_paint_menu(HDC hdc, RECT *rc)
     y_base = -g_scroll_y + 8;
 
     for (i = 0; i < g_items_n; i++) {
-        line_y = y_base + i * g_row_h;
-        if (line_y + g_row_h < 0) continue;
-        if (line_y > rc->bottom) break;
+        int row_y = y_base + menu_row_top(i);
+        int row_h = menu_row_top(i + 1) - menu_row_top(i);
+        if (row_y + row_h < 0) continue;
+        if (row_y > rc->bottom) break;
+        line_y = row_y + (row_h > g_row_h ? (row_h - tm.tmHeight) / 2 : 0);   /* centred on its icon */
         {
             GopherItem *it = &g_items[i];
             const char *disp = it->display ? it->display : "";
@@ -1245,23 +1347,20 @@ static void gopher_paint_menu(HDC hdc, RECT *rc)
                     wchar_t *wb = (wchar_t *)malloc((size_t)(wn + 1) * sizeof(wchar_t));
                     if (wb) {
                         MultiByteToWideChar(CP_UTF8, 0, disp, (int)dl, wb, wn);
-                        GetTextExtentPoint32W(hdc, wb, wn, &sz);
+                        sz.cx = gt_text_width(hdc, wb, wn);
                         free(wb);
                     }
                 }
                 rb.left   = 4 + g_plus_col;
-                rb.top    = line_y - 1;
+                rb.top    = row_y;
                 rb.right  = 8 + g_plus_col + g_icon_w + sz.cx + 4;
-                rb.bottom = line_y + g_row_h - 1;
+                rb.bottom = row_y + row_h;
                 if (g_f3_sel_brush) FillRect(hdc, &rb, g_f3_sel_brush);
             }
             if (g_plus_col)                               /* Part B */
-                gp_blit(hdc, gp_icon_for(g_view, i), 8, line_y + (tm.tmHeight - 16) / 2);
-            if (sel) {
-                int id = gopher_icon_for(it->type);
-                HBITMAP bmp = id ? w31_icon(id) : NULL;
-                if (bmp) w31_draw_icon(hdc, bmp, 8 + g_plus_col, line_y + (tm.tmHeight - 16) / 2);
-            }
+                gp_blit(hdc, gp_icon_for(g_view, i), 8, row_y + (row_h - GICON_SZ) / 2);
+            if (sel)
+                gt_blit(hdc, gopher_icon_for(it->type), 8 + g_plus_col, row_y + (row_h - GICON_SZ) / 2);
             /* selection-aware (part 3): with no selection on the line it
              * is exactly the plain emit it replaced */
             gopher_paint_line_with_selection(hdc, 8 + g_plus_col + g_icon_w, line_y, disp, dl, i,
@@ -1320,7 +1419,7 @@ static int gopher_item_at_point(int x, int y)
     int row;
     (void)x;
     if (g_view_mode != GVIEW_MENU || g_items_n <= 0 || g_row_h <= 0) return -1;
-    row = (y + g_scroll_y - 8) / g_row_h;
+    row = menu_row_at(y + g_scroll_y - 8);
     if (row < 0 || row >= g_items_n) return -1;
     return row;
 }
@@ -1342,7 +1441,8 @@ static void pixel_to_line_col(HWND hwnd, int x_px, int y_px,
     (void)hwnd;
     if (total_lines <= 0 || g_row_h <= 0) { *out_line = 0; *out_col = 0; return; }
 
-    line = (y_px + g_scroll_y - 8) / g_row_h;
+    line = g_view_mode == GVIEW_MENU ? menu_row_at(y_px + g_scroll_y - 8)
+                                     : (y_px + g_scroll_y - 8) / g_row_h;
     if (line < 0)             line = 0;
     if (line >= total_lines)  line = total_lines - 1;
     *out_line = line;
@@ -1350,16 +1450,9 @@ static void pixel_to_line_col(HWND hwnd, int x_px, int y_px,
     if (!gopher_line_text(line, &txt, &tlen)) { *out_col = 0; return; }
 
     /* Approximate column by average char width. Text view renders at
-     * x=8; menu mode indents past the icon for clickable items or
-     * past g_indent_i for 'i' lines. */
-    if (g_view_mode == GVIEW_MENU && line >= 0 && line < g_items_n) {
-        char t = g_items[line].type;
-        if (t == 'i') x_text = 8 + g_plus_col + g_indent_i;
-        else          x_text = 8 + g_plus_col + g_icon_w;
-    } else {
-        x_text = 8;
-    }
-    avg_w = (g_icon_w > 0) ? (g_icon_w / 3) : 9;
+     * x=8; every row of a menu past the icon column(s). */
+    x_text = (g_view_mode == GVIEW_MENU) ? 8 + g_plus_col + g_icon_w : 8;
+    avg_w = g_char_w;
     if (avg_w <= 0) avg_w = 9;
 
     col = (x_px - x_text) / avg_w;
@@ -1424,13 +1517,14 @@ static void gopher_clamp_scroll(void)
 /* Scroll so the current item is wholly visible. */
 static void gopher_ensure_cur_visible(void)
 {
-    int top, page;
+    int top, end, page;
     if (!g_view || g_view->mode != GVIEW_MENU || g_view->cur < 0) return;
     page = gopher_client_h();
-    top  = 8 + g_view->cur * g_row_h;
+    top  = 8 + menu_row_top(g_view->cur);
+    end  = 8 + menu_row_top(g_view->cur + 1);
     if (top - 8 < g_scroll_y)                 g_scroll_y = top - 8;
-    else if (top + g_row_h + 8 > g_scroll_y + page)
-        g_scroll_y = top + g_row_h + 8 - page;
+    else if (end + 8 > g_scroll_y + page)
+        g_scroll_y = end + 8 - page;
     gopher_clamp_scroll();
     if (g_hRender) SetScrollPos(g_hRender, SB_VERT, g_scroll_y, TRUE);
 }
@@ -1538,9 +1632,9 @@ static void gopher_move_cur(int delta)
          * down an article and back up does not jump to its far items.
          * Home and End (|delta| >= the menu) always move it. */
         int page = gopher_client_h();
-        int top  = 8 + found * g_row_h;
+        int top  = 8 + menu_row_top(found);
         int far_ = (delta > 0) ? (top >= g_scroll_y + 2 * page)
-                               : (top + g_row_h <= g_scroll_y - page);
+                               : (8 + menu_row_top(found + 1) <= g_scroll_y - page);
         if (!far_ || delta >= g_view->items_n || -delta >= g_view->items_n) {
             gopher_set_cur(found, TRUE);
             return;
@@ -1584,10 +1678,13 @@ static DWORD WINAPI gopher_fetch_thread(LPVOID arg)
                                &r->bytes, &r->size, &r->hdr);
     else
         rc = gopher_fetch_sync(r->host, r->port, r->selector,
-                               r->kind, &r->bytes, &r->size);
+                               r->kind, &r->bytes, &r->size, &r->hdr.broken);
     if (rc == GOPHER_ERR_CANCELLED) {
         r->err_code = rc;
         _snprintf(r->err_msg, sizeof(r->err_msg), "Stopped");
+    } else if (rc == GOPHER_ERR_LOST) {
+        r->err_code = rc;
+        _snprintf(r->err_msg, sizeof(r->err_msg), "the connection was lost before anything arrived.");
     } else if (rc != 0) {
         r->err_code = rc;
         _snprintf(r->err_msg, sizeof(r->err_msg),
@@ -1758,6 +1855,8 @@ static GopherFetchResult *gopher_new_request(const char *host, int port, char ty
     r->mode     = mode;
     if (mode == GFETCH_CHILD)   r->parent = view_ref(g_view);
     if (mode == GFETCH_REFRESH) r->target = view_ref(g_view);
+    if (mode == GFETCH_BACK)    r->target = view_ref(g_back_stack[g_back_n - 1]);
+    if (mode == GFETCH_UP)      r->target = view_ref(g_view->parent);
     return r;
 }
 
@@ -2281,6 +2380,51 @@ static void gplus_prefetch_start(GopherView *v)
     gopher_kick_fetch(r);
 }
 
+/* Give view t the items or text of n (just fetched), in place. The bar stays
+ * on the same ITEM when it is still there (the rows above it may have
+ * changed: an alert came or went) and the scroll moves with it; else on the
+ * same row if that can be chosen, else on the first item. */
+static void view_take_content(GopherView *t, GopherView *n)
+{
+    int keep = t->cur, at = -1, k, shift = 0;
+    if (t->mode == GVIEW_MENU && n->mode == GVIEW_MENU && keep >= 0 && keep < t->items_n) {
+        const GopherItem *o = &t->items[keep];
+        for (k = 0; k < n->items_n; k++) {
+            const GopherItem *c = &n->items[k];
+            if (c->type != o->type || c->port != o->port
+                || strcmp(c->selector ? c->selector : "", o->selector ? o->selector : "") != 0
+                || _stricmp(c->host ? c->host : "", o->host ? o->host : "") != 0) continue;
+            if (at < 0 || abs(k - keep) < abs(at - keep)) at = k;
+        }
+        for (k = 0; k < at; k++) shift += menu_row_h(n->items[k].type);
+        for (k = 0; at >= 0 && k < keep; k++) shift -= menu_row_h(t->items[k].type);
+    }
+    if (t->abstracts) {           /* the rows may have changed */
+        for (k = 0; k < t->items_n; k++) free(t->abstracts[k]);
+        free(t->abstracts);
+        t->abstracts = NULL;
+    }
+    free(t->gpst); t->gpst = NULL;  /* Part B: likewise */
+    if (t->items) gophermap_free(t->items, t->items_n);
+    free(t->text);
+    t->mode = n->mode;
+    t->items = n->items; t->items_n = n->items_n;
+    t->text  = n->text;  t->text_n  = n->text_n;
+    n->items = NULL; n->items_n = 0; n->text = NULL;
+    t->cur = -1;
+    if (t->mode == GVIEW_MENU) {
+        if (at >= 0) {
+            t->cur = at;
+            t->scroll_y += shift;
+            if (t->scroll_y < 0) t->scroll_y = 0;
+        } else if (keep >= 0 && keep < t->items_n &&
+            gopher_type_is_selectable(t->items[keep].type))
+            t->cur = keep;
+        else
+            t->cur = view_first_selectable(t);
+    }
+}
+
 static void gopher_on_fetch_done(int ok, GopherFetchResult *r)
 {
     BOOL was_pre = g_fetch_is_prefetch || r->req == GREQ_PREFETCH;
@@ -2336,38 +2480,27 @@ static void gopher_on_fetch_done(int ok, GopherFetchResult *r)
     switch (r->kind) {
     case GOPHER_KIND_MENU:
     case GOPHER_KIND_TEXT: {
-        if (r->mode == GFETCH_REFRESH) {
-            /* Reload in place: the bar stays on the same row if it can,
-             * the scroll stays where it was. */
+        if (r->mode == GFETCH_REFRESH || r->mode == GFETCH_BACK || r->mode == GFETCH_UP) {
+            /* Reload in place (Refresh), or reload the view Back or Up leads
+             * to and go there. */
             GopherView *t = r->target;
             GopherView *n = gopher_view_from(r);
-            if (t && n && t == g_view) {
-                int keep = t->cur;
-                if (t->abstracts) {           /* the rows may have changed */
-                    int k;
-                    for (k = 0; k < t->items_n; k++) free(t->abstracts[k]);
-                    free(t->abstracts);
-                    t->abstracts = NULL;
-                }
-                free(t->gpst); t->gpst = NULL;  /* Part B: likewise */
-                if (t->items) gophermap_free(t->items, t->items_n);
-                free(t->text);
-                t->mode = n->mode;
-                t->items = n->items; t->items_n = n->items_n;
-                t->text  = n->text;  t->text_n  = n->text_n;
-                n->items = NULL; n->items_n = 0; n->text = NULL;
-                t->cur = -1;
-                if (t->mode == GVIEW_MENU) {
-                    if (keep >= 0 && keep < t->items_n &&
-                        gopher_type_is_selectable(t->items[keep].type))
-                        t->cur = keep;
-                    else
-                        t->cur = view_first_selectable(t);
-                }
+            if (t && n && r->mode == GFETCH_REFRESH && t == g_view) {
                 t->scroll_y = g_scroll_y;
+                view_take_content(t, n);
                 gopher_render_clear();
                 view_show(view_ref(t));
                 view_release(t);          /* view_show took a new reference */
+                gopher_clamp_scroll();
+            } else if (t && n && r->mode == GFETCH_BACK && g_back_n > 0
+                       && g_back_stack[g_back_n - 1] == t && t != g_view) {
+                view_take_content(t, n);
+                view_move_back();
+                gopher_clamp_scroll();
+            } else if (t && n && r->mode == GFETCH_UP && g_view
+                       && g_view->parent == t && t != g_view) {
+                view_take_content(t, n);
+                view_move_up();
                 gopher_clamp_scroll();
             }
             view_release(n);
@@ -2390,6 +2523,9 @@ static void gopher_on_fetch_done(int ok, GopherFetchResult *r)
                       (r->request && r->hdr.status == GPLUS_HDR_NONE)
                           ? " (the server answered without Gopher+)" : "",
                       r->hdr.short_body ? " (shorter than the server announced)" : "");
+            if (r->hdr.broken)
+                _snprintf(st, sizeof st, "The %s is incomplete (the connection was lost)",
+                          r->kind == GOPHER_KIND_MENU ? "menu" : "document");
             st[sizeof st - 1] = 0;
             gopher_set_status(st);
         }
@@ -2401,6 +2537,10 @@ static void gopher_on_fetch_done(int ok, GopherFetchResult *r)
          * type (Phase 1 D4: the bytes may not be the view asked for, so a
          * picture that does not decode is reported by the image window). */
         char handler = r->type;
+        /* 2026-12-07: only a part arrived (docs/2026-12-07_Navigator_Gopher_
+         * Image_Fixes_and_Terminal.md). It is shown, played or saved as
+         * before, but never called "Done". */
+        int  part = r->hdr.short_body || r->hdr.broken;
         if (r->mime) {
             int vk = gplus_view_kind(r->mime);
             handler = r->save_view ? '5'
@@ -2412,8 +2552,14 @@ static void gopher_on_fetch_done(int ok, GopherFetchResult *r)
         case 'I': {
             const char *title = r->display ? r->display
                               : (r->selector ? r->selector : "image");
-            gopher_open_image_viewer(title, r->bytes, r->size);
-            gopher_set_status("Done");
+            int whole = gopher_picture_whole(r->bytes, r->size);
+            /* the picture's own end marker decides, unless the server had
+             * announced more than came */
+            if (whole >= 0 && !r->hdr.short_body) part = !whole;
+            if (gopher_open_image_viewer(title, r->bytes, r->size))
+                gopher_set_status(part ? "The picture is incomplete" : "Done");
+            else if (part)
+                gopher_set_status("The picture is incomplete, and too little of it arrived to show.");
             break;
         }
         case '9':
@@ -2427,7 +2573,8 @@ static void gopher_on_fetch_done(int ok, GopherFetchResult *r)
                                              r->bytes, r->size,
                                              r->selector) == 0) {
                     played = 1;
-                    gopher_set_status("Done (playing audio)");
+                    gopher_set_status(part ? "The sound is incomplete (playing what arrived)"
+                                           : "Done (playing audio)");
                 }
             }
             if (!played) {
@@ -2449,9 +2596,10 @@ static void gopher_on_fetch_done(int ok, GopherFetchResult *r)
                 /* 1.6: each outcome its own message; a failed write was
                  * reported as "Save cancelled" (WinHelp phase 2b s3.4).
                  * D4 (2026-11-20): Save As only, nothing is launched. */
+                if (part) gopher_set_status("The file is incomplete");   /* known before Save */
                 switch (gopher_save_binary_dialog(GetParent(g_hContent),
                                                   slash, r->bytes, r->size)) {
-                case 0:  gopher_set_status("Saved"); break;
+                case 0:  gopher_set_status(part ? "Saved, but the file is incomplete" : "Saved"); break;
                 case 1:  gopher_set_status("Save cancelled"); break;
                 case 2:  gopher_set_status("Gopher: the file could not be created there."); break;
                 default: gopher_set_status("Gopher: writing the file failed; nothing kept."); break;
@@ -2463,7 +2611,8 @@ static void gopher_on_fetch_done(int ok, GopherFetchResult *r)
             /* Pass the selector so the player shows "Filename:". */
             if (audio_service_play_bytes_named(GetParent(g_hContent),
                                          r->bytes, r->size, r->selector) == 0)
-                gopher_set_status("Done (playing audio)");
+                gopher_set_status(part ? "The sound is incomplete (playing what arrived)"
+                                       : "Done (playing audio)");
             else
                 gopher_set_status("Audio service busy (Stop first).");
             break;
@@ -2582,7 +2731,7 @@ static void gp_icon_popup(HWND hwnd, int row)
     AppendMenuA(hm, MF_STRING | (view_ok ? MF_ENABLED : MF_GRAYED),
                 ID_CTX_GP_OPENVIEW, "Open View...");
     pt.x = 8;
-    pt.y = -g_scroll_y + 8 + row * g_row_h + g_row_h - 2;
+    pt.y = -g_scroll_y + 8 + menu_row_top(row + 1) - 2;
     ClientToScreen(hwnd, &pt);
     w31_track_popup(hm, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_LEFTBUTTON, pt.x, pt.y, hwnd);
     DestroyMenu(hm);
@@ -2593,7 +2742,7 @@ static void gp_icon_popup(HWND hwnd, int row)
 static int gp_gutter_hit(int x, int y)
 {
     int row;
-    if (!g_plus_col || g_view_mode != GVIEW_MENU || x < 6 || x >= 8 + 16 + 1) return -1;
+    if (!g_plus_col || g_view_mode != GVIEW_MENU || x < 6 || x >= 8 + GICON_SZ + 1) return -1;
     row = gopher_item_at_point(x, y);
     return (row >= 0 && gp_icon_for(g_view, row)) ? row : -1;
 }
@@ -2623,11 +2772,14 @@ static void gopher_dispatch_item(int idx)
 
     if (it->type == 'h') {
         /* "URL:<address>" (the common Gopher convention for Web links):
-         * gopher:// stays here, a level down; anything else goes to the
+         * gopher:// stays here, a level down; dict:// (RFC 2229 section 5)
+         * opens in the Dictionary (2026-12-06); anything else goes to the
          * Web tab, as a gopher:// link there comes here. */
         const char *u = it->selector + 4;
         if (_strnicmp(u, "gopher://", 9) == 0) {
             gopher_go_address(u, GFETCH_CHILD, it->display);
+        } else if (_strnicmp(u, "dict://", 7) == 0) {
+            dict_module_open_url(u);
         } else {
             suite_set_active_module(SUITE_ID_BTN_WEB);
             web_navigate_from_cdf(u);
@@ -2813,8 +2965,12 @@ static void gopher_go_to_prompt(void)
     if (gopher_prompt_dialog_show_sites(GetAncestor(g_hContent, GA_ROOT),
                                         "Gopher to", "Gopher address:",
                                         "For example gopher://gopher.teletext.ca",
-                                        cur, SITES_TAB_GOPHER, &addr) && addr && addr[0])
-        gopher_go_address(addr, GFETCH_ROOT, NULL);
+                                        cur, SITES_TAB_GOPHER, &addr) && addr && addr[0]) {
+        const char *a = addr;
+        while (*a == ' ' || *a == '\t') a++;
+        if (_strnicmp(a, "dict://", 7) == 0) dict_module_open_url(a);   /* 2026-12-06 */
+        else gopher_go_address(addr, GFETCH_ROOT, NULL);
+    }
     free(addr);
     free(cur);
 }
@@ -2822,6 +2978,27 @@ static void gopher_go_to_prompt(void)
 static void gopher_go_home(void)
 {
     gopher_go_address(GOPHER_HOME_URL, GFETCH_ROOT, NULL);
+}
+
+/* The request that brought view v, sent again (mode: GFETCH_REFRESH, _BACK
+ * or _UP, with v the view that mode names). */
+static void gopher_refetch(GopherView *v, int mode)
+{
+    GopherFetchKind kind = v->mode == GVIEW_TEXT ? GOPHER_KIND_TEXT : GOPHER_KIND_MENU;
+    if (!v->host) return;
+    if (v->plus) {
+        /* the same Gopher+ request, the same view */
+        size_t n = 0;
+        char   cmd[300];
+        char  *rq;
+        _snprintf(cmd, sizeof cmd, "+%s", v->view ? v->view : "");
+        cmd[sizeof cmd - 1] = 0;
+        rq = gplus_request_for(v->selector, cmd, NULL, 0, &n);
+        gopher_start_plus(v->host, v->port, v->type, '+', v->selector, v->title,
+                          kind, mode, GREQ_PLUS, rq, n, v->view, NULL);
+        return;
+    }
+    gopher_start_fetch(v->host, v->port, v->type, v->selector, v->title, kind, mode);
 }
 
 static void gopher_refresh(void)
@@ -2833,24 +3010,7 @@ static void gopher_refresh(void)
                           "open the form again to send new answers.");
         return;
     }
-    if (g_view->plus) {
-        /* the same Gopher+ request, the same view */
-        size_t n = 0;
-        char   cmd[300];
-        char  *rq;
-        _snprintf(cmd, sizeof cmd, "+%s", g_view->view ? g_view->view : "");
-        cmd[sizeof cmd - 1] = 0;
-        rq = gplus_request_for(g_view->selector, cmd, NULL, 0, &n);
-        gopher_start_plus(g_view->host, g_view->port, g_view->type, '+',
-                          g_view->selector, g_view->title,
-                          g_view->mode == GVIEW_TEXT ? GOPHER_KIND_TEXT : GOPHER_KIND_MENU,
-                          GFETCH_REFRESH, GREQ_PLUS, rq, n, g_view->view, NULL);
-        return;
-    }
-    gopher_start_fetch(g_view->host, g_view->port, g_view->type,
-                       g_view->selector, g_view->title,
-                       g_view->mode == GVIEW_TEXT ? GOPHER_KIND_TEXT : GOPHER_KIND_MENU,
-                       GFETCH_REFRESH);
+    gopher_refetch(g_view, GFETCH_REFRESH);
 }
 
 static void gopher_stop(void)
@@ -2877,14 +3037,19 @@ static LRESULT CALLBACK GopherImageProc(HWND hwnd, UINT m, WPARAM w, LPARAM l)
         GopherImageWin *v = (GopherImageWin *)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
         RECT rc;
         GetClientRect(hwnd, &rc);
-        FillRect(hdc, &rc, g_hBrushBlack);
         if (v && v->hbm) {
+            /* the client area is the picture's size; a picture smaller than
+             * the smallest window stands in the middle of the gray face */
             HDC mem = CreateCompatibleDC(hdc);
             HBITMAP old = (HBITMAP)SelectObject(mem, v->hbm);
-            BitBlt(hdc, 0, 0, v->bw, v->bh, mem, 0, 0, SRCCOPY);
+            int x = rc.right > v->bw ? (rc.right - v->bw) / 2 : 0;
+            int y = rc.bottom > v->bh ? (rc.bottom - v->bh) / 2 : 0;
+            BitBlt(hdc, x, y, v->bw, v->bh, mem, 0, 0, SRCCOPY);
+            ExcludeClipRect(hdc, x, y, x + v->bw, y + v->bh);
             SelectObject(mem, old);
             DeleteDC(mem);
         }
+        FillRect(hdc, &rc, g_w31_br_face);
         EndPaint(hwnd, &ps);
         return 0;
     }
@@ -2919,7 +3084,7 @@ static void gopher_register_image_class_once(HINSTANCE hInst)
     wc.lpfnWndProc   = GopherImageProc;
     wc.hInstance     = hInst;
     wc.hCursor       = LoadCursor(NULL, IDC_ARROW);
-    wc.hbrBackground = g_hBrushBlack;
+    wc.hbrBackground = g_w31_br_face;
     wc.lpszClassName = GOPHER_IMAGE_CLASS;
     RegisterClassA(&wc);
     g_image_class_reg = TRUE;
@@ -2944,8 +3109,10 @@ static void gopher_ensure_ole(void)
     g_ole_inited = TRUE;
 }
 
-static void gopher_open_image_viewer(const char *title,
-                                     const char *bytes, size_t n)
+/* 1 when the picture is on the screen; otherwise 0, and the status line says
+ * why. */
+static int gopher_open_image_viewer(const char *title,
+                                    const char *bytes, size_t n)
 {
     HINSTANCE       hInst;
     HGLOBAL         hg;
@@ -2958,31 +3125,32 @@ static void gopher_open_image_viewer(const char *title,
     GopherImageWin *v;
     HWND            hwnd;
     int             win_w, win_h;
-    int             sx, sy, x, y;
+    int             x, y;
+    RECT            wr, cr;
 
-    if (!bytes || n == 0) return;
+    if (!bytes || n == 0) { gopher_set_status("Gopher: the server sent nothing."); return 0; }
     hInst = (HINSTANCE)GetModuleHandleA(NULL);
     gopher_ensure_ole();
     gopher_ensure_gdiplus();
     gopher_register_image_class_once(hInst);
     if (!g_gdiplus_inited) {
         gopher_set_status("Gopher: GDI+ unavailable; image not decoded.");
-        return;
+        return 0;
     }
 
     hg = GlobalAlloc(GMEM_MOVEABLE, n);
-    if (!hg) return;
+    if (!hg) { gopher_set_status("Out of memory."); return 0; }
     p = GlobalLock(hg);
-    if (!p) { GlobalFree(hg); return; }
+    if (!p) { GlobalFree(hg); gopher_set_status("Out of memory."); return 0; }
     memcpy(p, bytes, n);
     GlobalUnlock(hg);
     hr = CreateStreamOnHGlobal(hg, TRUE, &stream);
-    if (FAILED(hr)) { GlobalFree(hg); return; }
+    if (FAILED(hr)) { GlobalFree(hg); gopher_set_status("Out of memory."); return 0; }
 
     if (GdipCreateBitmapFromStream(stream, &bitmap) != 0 || !bitmap) {
         stream->lpVtbl->Release(stream);
         gopher_set_status("Gopher: image decode failed.");
-        return;
+        return 0;
     }
     GdipGetImageWidth (bitmap, &bw);
     GdipGetImageHeight(bitmap, &bh);
@@ -2991,43 +3159,49 @@ static void gopher_open_image_viewer(const char *title,
         GdipDisposeImage(bitmap);
         stream->lpVtbl->Release(stream);
         gopher_set_status("Gopher: image conversion failed.");
-        return;
+        return 0;
     }
     GdipDisposeImage(bitmap);
     stream->lpVtbl->Release(stream);
 
     v = (GopherImageWin *)calloc(1, sizeof(*v));
-    if (!v) { DeleteObject(hbm); return; }
+    if (!v) { DeleteObject(hbm); gopher_set_status("Out of memory."); return 0; }
     v->hbm = hbm;
     v->bw  = (int)bw;
     v->bh  = (int)bh;
 
-    win_w = (int)bw + 16;
-    win_h = (int)bh + 40;
-    if (win_w < 200) win_w = 200;
-    if (win_h < 120) win_h = 120;
-    /* Center on Navigator's top-level window via the shared helper so
-     * the viewer opens on the same monitor as Navigator, not the
-     * primary monitor. (void)sx/sy: kept for the fallback shape; the
-     * helper handles the primary-screen fallback internally. */
-    (void)sx; (void)sy;
-    suite_center_popup(g_hContent, win_w, win_h, &x, &y);
-
+    /* Created hidden, then its own frame is measured and the window sized so
+     * that the client area is exactly the picture (2026-12-07). The fixed
+     * 16 and 40 used before fitted Windows' frame, not the Windows 3.1 one,
+     * and left black bands. Centred on Navigator's own window, so it opens
+     * on the same monitor. */
+    suite_center_popup(g_hContent, (int)bw, (int)bh, &x, &y);
     hwnd = CreateWindowA(GOPHER_IMAGE_CLASS,
                          title ? title : "Gopher image",
-                         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
-                         x, y, win_w, win_h,
+                         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
+                         x, y, (int)bw + 200, (int)bh + 120,
                          NULL, NULL, hInst, NULL);
     if (!hwnd) {
         DeleteObject(hbm);
         free(v);
-        return;
+        gopher_set_status("Gopher: the picture window could not be opened.");
+        return 0;
     }
+    GetWindowRect(hwnd, &wr);
+    GetClientRect(hwnd, &cr);
+    win_w = (int)bw + (wr.right - wr.left) - cr.right;
+    win_h = (int)bh + (wr.bottom - wr.top) - cr.bottom;
+    if (win_w < 200) win_w = 200;
+    if (win_h < 120) win_h = 120;
+    suite_center_popup(g_hContent, win_w, win_h, &x, &y);
     v->hwnd = hwnd;
     v->next = g_image_chain;
     g_image_chain = v;
     SetWindowLongPtrA(hwnd, GWLP_USERDATA, (LONG_PTR)v);
+    SetWindowPos(hwnd, NULL, x, y, win_w, win_h, SWP_NOZORDER | SWP_NOACTIVATE);
+    ShowWindow(hwnd, SW_SHOW);
     UpdateWindow(hwnd);
+    return 1;
 }
 
 /* ---------- save binary dialog ---------- */
@@ -3519,7 +3693,10 @@ static LRESULT CALLBACK GopherRenderProc(HWND hwnd, UINT m, WPARAM w, LPARAM l)
             return 0;
         }
         if (g_view_mode == GVIEW_MENU && g_view && g_view->items_n > 0) {
-            int rows = gopher_client_h() / (g_row_h > 0 ? g_row_h : 22);
+            /* a page: the rows that fill the view (they differ in height) */
+            int rows = g_view_mode == GVIEW_MENU
+                     ? menu_row_at(g_scroll_y + gopher_client_h()) - menu_row_at(g_scroll_y)
+                     : gopher_client_h() / (g_row_h > 0 ? g_row_h : 22);
             if (rows < 1) rows = 1;
             switch (w) {
             case VK_UP:    gopher_move_cur(-1);           return 0;
@@ -3730,20 +3907,20 @@ void gopher_module_activate(HWND content)
     if (!g_hFontMono) {
         /* Ubuntu Mono is loaded into the process by suite_fonts_init
          * via AddFontMemResourceEx, so it's findable by face name here
-         * without being installed on the host. Negative height = 18 px
-         * cell height (visually tuned). DEFAULT_CHARSET keeps Greek
+         * without being installed on the host. 22 px since 2026-12-06
+         * (operator: 18 was too small to read; 80 columns = 880 px). DEFAULT_CHARSET keeps Greek
          * fallback alive; CLEARTYPE_QUALITY makes the small body face
          * legible at this size. Gopher menus need a fixed pitch: info
          * lines centre titles and draw rules with spaces. */
         g_hFontMono = CreateFontA(
-            -18, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            -22, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
             CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, "Ubuntu Mono");
         if (!g_hFontMono) {
             /* Fallback: original Consolas face, in case the embedded
              * font failed to register. F3 stays usable either way. */
             g_hFontMono = CreateFontA(
-                16, 0, 0, 0, FW_NORMAL, 0, 0, 0,
+                -20, 0, 0, 0, FW_NORMAL, 0, 0, 0,
                 DEFAULT_CHARSET, 0, 0, 0, FIXED_PITCH, "Consolas");
         }
     }

@@ -247,9 +247,10 @@ static int line_put(line_conn_t *c, int li, char ch)
     return 1;
 }
 
-int lc_read_line(line_conn_t *c, int timeout_ms, char **line, int *truncated)
+/* stop: a byte value that ends the read as an LF does, or -1 for none. */
+static int read_until(line_conn_t *c, int timeout_ms, int stop, char **line, int *truncated, int *stopped_at)
 {
-    int li = 0, cut = 0;
+    int li = 0, cut = 0, hit = 0;
     if (!c->line) {
         c->line = (char *)malloc(1024);
         if (!c->line) return LC_ERR_IO;
@@ -268,12 +269,24 @@ int lc_read_line(line_conn_t *c, int timeout_ms, char **line, int *truncated)
         }
         ch = c->rbuf[c->rpos++];
         if (ch == '\n') break;
+        if (stop >= 0 && (unsigned char)ch == stop) { hit = 1; break; }
         if (line_put(c, li, ch)) li++; else cut = 1;
     }
     c->line[li] = '\0';
     if (line) *line = c->line;
     if (truncated) *truncated = cut;
+    if (stopped_at) *stopped_at = hit;
     return li;
+}
+
+int lc_read_line(line_conn_t *c, int timeout_ms, char **line, int *truncated)
+{
+    return read_until(c, timeout_ms, -1, line, truncated, NULL);
+}
+
+int lc_read_line_or(line_conn_t *c, int timeout_ms, int stop, char **line, int *at_stop)
+{
+    return read_until(c, timeout_ms, stop & 0xFF, line, NULL, at_stop);
 }
 
 int lc_buffered(line_conn_t *c) { return c->rlen - c->rpos; }

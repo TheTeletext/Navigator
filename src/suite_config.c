@@ -35,6 +35,7 @@
 #define CFG_SECTION   L"Navigator"
 #define CFG_KEY_DL    L"DownloadsDir"
 #define CFG_KEY_SIM   L"BBSModemSimulation"   /* 1.7.2: 1 (default) or 0 */
+#define CFG_KEY_WAIS_TITLE L"WAISTitleFirst"  /* 2.1: 1 (default) or 0 */
 #define CFG_FILE_NAME L"NAVIGATR.INI"
 #define CFG_APP_DIR   L"Teletext Navigator"
 
@@ -224,6 +225,93 @@ int suite_config_set_bbs_modem_sim(int on)
     suite_config_file_w(file, MAX_PATH);
     if (!file[0] || !ensure_file(file)) return 0;
     return WritePrivateProfileStringW(CFG_SECTION, CFG_KEY_SIM, on ? L"1" : L"0", file) ? 1 : 0;
+}
+
+/* ---- WAIS: documents named in the title first (Navigator 2.1) -------- */
+/* docs/2026-12-01_WAIS_Title_Promotion_Build.md. Same rules as the modem
+ * simulation: ON unless the file says 0; a missing key is written as 1. */
+
+int suite_config_wais_title_first(void)
+{
+    wchar_t file[MAX_PATH], val[16];
+    suite_config_file_w(file, MAX_PATH);
+    if (!file[0]) return 1;
+    val[0] = 0;
+    GetPrivateProfileStringW(CFG_SECTION, CFG_KEY_WAIS_TITLE, L"", val, 16, file);
+    if (val[0] == L'0') return 0;
+    if (val[0] == L'1') return 1;
+    if (ensure_file(file))
+        WritePrivateProfileStringW(CFG_SECTION, CFG_KEY_WAIS_TITLE, L"1", file);
+    return 1;
+}
+
+int suite_config_set_wais_title_first(int on)
+{
+    wchar_t file[MAX_PATH];
+    suite_config_file_w(file, MAX_PATH);
+    if (!file[0] || !ensure_file(file)) return 0;
+    return WritePrivateProfileStringW(CFG_SECTION, CFG_KEY_WAIS_TITLE, on ? L"1" : L"0", file) ? 1 : 0;
+}
+
+/* ---- the Terminal (Navigator 2.1) ----------------------------------- */
+
+static const struct { int baud; const wchar_t *label; } k_bauds[] = {
+    { 110, L"110" }, { 300, L"300" }, { 1200, L"1200" }, { 2400, L"2400" },
+    { 4800, L"4800" }, { 9600, L"9600" }, { 14400, L"14.4k" }, { 19200, L"19.2k" },
+    { 28800, L"28.8k" }, { 33600, L"33.6k" }, { 56000, L"56k" }
+};
+#define N_BAUDS ((int)(sizeof k_bauds / sizeof k_bauds[0]))
+#define TERM_BAUD_DEFAULT 1200
+
+void suite_config_terminal(suite_terminal_cfg *c)
+{
+    wchar_t file[MAX_PATH];
+    int     i, baud;
+    c->scrollback = c->throttle = 1;
+    c->baud = TERM_BAUD_DEFAULT;
+    suite_config_file_w(file, MAX_PATH);
+    if (!file[0]) return;
+    c->scrollback = GetPrivateProfileIntW(CFG_SECTION, L"TerminalScrollback", 1, file) != 0;
+    c->throttle   = GetPrivateProfileIntW(CFG_SECTION, L"TerminalThrottle", 1, file) != 0;
+    baud = (int)GetPrivateProfileIntW(CFG_SECTION, L"TerminalBaud", TERM_BAUD_DEFAULT, file);
+    for (i = 0; i < N_BAUDS; i++)
+        if (k_bauds[i].baud == baud) c->baud = baud;       /* anything else: the default */
+}
+
+int suite_config_set_terminal(const suite_terminal_cfg *c)
+{
+    wchar_t file[MAX_PATH], v[16];
+    suite_config_file_w(file, MAX_PATH);
+    if (!file[0] || !ensure_file(file)) return 0;
+    wsprintfW(v, L"%d", c->baud);
+    return WritePrivateProfileStringW(CFG_SECTION, L"TerminalScrollback", c->scrollback ? L"1" : L"0", file)
+        && WritePrivateProfileStringW(CFG_SECTION, L"TerminalThrottle", c->throttle ? L"1" : L"0", file)
+        && WritePrivateProfileStringW(CFG_SECTION, L"TerminalBaud", v, file);
+}
+
+/* ---- any section and key (Navigator 2.x, the Newspaper) ------------- */
+/* docs/2026-12-05_Navigator_Newspaper_Module.md: [Newspaper] BackIssues
+ * (how many evening editions Back Issues shows). Same file and same UTF-16 rule as
+ * the keys above. */
+
+wchar_t *suite_config_get_w(const wchar_t *section, const wchar_t *key,
+                            const wchar_t *def, wchar_t *out, size_t cap)
+{
+    wchar_t file[MAX_PATH];
+    if (!out || cap == 0) return out;
+    wcopy(out, cap, def ? def : L"");
+    suite_config_file_w(file, MAX_PATH);
+    if (!file[0] || !section || !key) return out;
+    GetPrivateProfileStringW(section, key, def ? def : L"", out, (DWORD)cap, file);
+    return out;
+}
+
+int suite_config_set_w(const wchar_t *section, const wchar_t *key, const wchar_t *val)
+{
+    wchar_t file[MAX_PATH];
+    suite_config_file_w(file, MAX_PATH);
+    if (!file[0] || !section || !key || !ensure_file(file)) return 0;
+    return WritePrivateProfileStringW(section, key, val, file) ? 1 : 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -613,4 +701,255 @@ void suite_config_bbs_dialog(HWND owner)
         suite_set_status(suite_config_bbs_modem_sim()
                          ? "BBS: modem handshake simulation on."
                          : "BBS: modem handshake simulation off.");
+}
+
+/* ------------------------------------------------------------------ */
+/* Settings > WAIS... (Navigator 2.1, 2026-12-01)                      */
+/* ------------------------------------------------------------------ */
+
+/* One check box, "List documents named in the title first", in the BBS
+ * dialog's grammar: the setting and a note on the left, OK and Cancel
+ * stacked on the right, the Windows 3.1 check box (w31_draw_checkbox).
+ * docs/2026-12-01_WAIS_Title_Promotion_Build.md. */
+
+#define IDC_WAIS_TITLE 1221
+#define IDC_WAIS_NOTE  1222
+
+#define WAIS_DLG_W  254
+#define WAIS_DLG_H   66
+
+static int g_wais_title_state;
+
+static DLGTEMPLATE *build_wais_template(void)
+{
+    static unsigned char buf[2048];
+    unsigned char *p = buf;
+    DLGTEMPLATE dt;
+
+    memset(buf, 0, sizeof buf);
+    dt.style = DS_MODALFRAME | DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU;
+    dt.dwExtendedStyle = 0;
+    dt.cdit = 4;
+    dt.x = 0; dt.y = 0; dt.cx = WAIS_DLG_W; dt.cy = WAIS_DLG_H;
+    memcpy(p, &dt, sizeof dt);
+    p += sizeof dt;
+    p = emit_wstr(p, NULL);                 /* menu */
+    p = emit_wstr(p, NULL);                 /* class */
+    p = emit_wstr(p, L"WAIS");              /* caption: the menu item, no ellipsis */
+    p = emit_word(p, 8);
+    p = emit_wstr(p, L"MS Sans Serif");
+
+    p = emit_item(p, BS_OWNERDRAW | WS_TABSTOP | WS_GROUP, 0, 6, 7, 188, 11,
+                  IDC_WAIS_TITLE, 0x0080, L"&List documents named in the title first");
+    p = emit_item(p, SS_LEFT, 0, 6, 24, 188, 38, IDC_WAIS_NOTE, 0x0082,
+                  L"When checked, documents whose title matches your search come "
+                  L"first, then the rest in the server's order. The lamps still "
+                  L"show the server's score. Takes effect at the next search.");
+    p = emit_item(p, BS_DEFPUSHBUTTON | WS_TABSTOP | WS_GROUP, 0, 202, 6, 46, 14,
+                  IDOK, 0x0080, L"OK");
+    p = emit_item(p, BS_PUSHBUTTON | WS_TABSTOP, 0, 202, 23, 46, 14,
+                  IDCANCEL, 0x0080, L"Cancel");
+    (void)p;
+    return (DLGTEMPLATE *)buf;
+}
+
+static INT_PTR CALLBACK wais_cfg_proc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    switch (m) {
+    case WM_INITDIALOG: {
+        RECT rc;
+        int x = 0, y = 0;
+        GetWindowRect(h, &rc);
+        suite_center_popup(g_cfg_owner, rc.right - rc.left, rc.bottom - rc.top, &x, &y);
+        SetWindowPos(h, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        g_wais_title_state = suite_config_wais_title_first();
+        SetFocus(GetDlgItem(h, IDC_WAIS_TITLE));
+        return FALSE;
+    }
+    case WM_DRAWITEM: {
+        const DRAWITEMSTRUCT *di = (const DRAWITEMSTRUCT *)l;
+        char label[128];
+        if (!di || di->CtlID != IDC_WAIS_TITLE) return FALSE;
+        GetWindowTextA(di->hwndItem, label, sizeof label);
+        w31_draw_checkbox(di->hDC, &di->rcItem, label, g_wais_title_state ? TRUE : FALSE,
+                          (di->itemState & ODS_FOCUS) != 0,
+                          (di->itemState & ODS_DISABLED) != 0, NULL);
+        return TRUE;
+    }
+    case WM_COMMAND:
+        switch (LOWORD(w)) {
+        case IDC_WAIS_TITLE:
+            if (HIWORD(w) == BN_CLICKED || HIWORD(w) == BN_DOUBLECLICKED) {
+                g_wais_title_state = !g_wais_title_state;
+                InvalidateRect(GetDlgItem(h, IDC_WAIS_TITLE), NULL, FALSE);
+            }
+            return TRUE;
+        case IDOK:
+            if (!suite_config_set_wais_title_first(g_wais_title_state)) {
+                MessageBoxW(h, L"Cannot write the configuration file.",
+                            L"WAIS", MB_OK | MB_ICONEXCLAMATION);
+                return TRUE;
+            }
+            EndDialog(h, 1);
+            return TRUE;
+        case IDCANCEL:
+            EndDialog(h, 0);
+            return TRUE;
+        }
+        return FALSE;
+    case WM_CLOSE:
+        EndDialog(h, 0);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+void suite_config_wais_dialog(HWND owner)
+{
+    INT_PTR rc;
+    g_cfg_owner = owner;
+    rc = DialogBoxIndirectParamW(GetModuleHandleW(NULL), build_wais_template(),
+                                 owner, wais_cfg_proc, 0);
+    g_cfg_owner = NULL;
+    if (rc == 1)
+        suite_set_status(suite_config_wais_title_first()
+                         ? "WAIS: documents named in the title first, from the next search."
+                         : "WAIS: the server's order, from the next search.");
+}
+
+/* ------------------------------------------------------------------ */
+/* Settings > Terminal... (Navigator 2.1, 2026-12-07)                  */
+/* ------------------------------------------------------------------ */
+
+/* Two check boxes and the line rate, in the BBS dialog's grammar.
+ * docs/2026-12-07_Navigator_Terminal_Throttle_Hold_Scrollbar.md. */
+
+#define IDC_TERM_SCROLL   1231
+#define IDC_TERM_THROTTLE 1232
+#define IDC_TERM_BAUD_LBL 1233
+#define IDC_TERM_BAUD     1234
+#define IDC_TERM_NOTE     1235
+
+#define TERM_DLG_W  254
+#define TERM_DLG_H   96
+
+static suite_terminal_cfg g_term_cfg;
+
+static DLGTEMPLATE *build_term_template(void)
+{
+    static unsigned char buf[2048];
+    unsigned char *p = buf;
+    DLGTEMPLATE dt;
+
+    memset(buf, 0, sizeof buf);
+    dt.style = DS_MODALFRAME | DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU;
+    dt.dwExtendedStyle = 0;
+    dt.cdit = 7;
+    dt.x = 0; dt.y = 0; dt.cx = TERM_DLG_W; dt.cy = TERM_DLG_H;
+    memcpy(p, &dt, sizeof dt);
+    p += sizeof dt;
+    p = emit_wstr(p, NULL);                 /* menu */
+    p = emit_wstr(p, NULL);                 /* class */
+    p = emit_wstr(p, L"Terminal");          /* caption: the menu item, no ellipsis */
+    p = emit_word(p, 8);
+    p = emit_wstr(p, L"MS Sans Serif");
+
+    p = emit_item(p, BS_OWNERDRAW | WS_TABSTOP | WS_GROUP, 0, 6, 7, 188, 11,
+                  IDC_TERM_SCROLL, 0x0080, L"&Enable scrollback");
+    p = emit_item(p, BS_OWNERDRAW | WS_TABSTOP | WS_GROUP, 0, 6, 22, 188, 11,
+                  IDC_TERM_THROTTLE, 0x0080, L"&Throttle output (modem speed)");
+    p = emit_item(p, SS_LEFT, 0, 19, 40, 46, 10, IDC_TERM_BAUD_LBL, 0x0082, L"&Baud rate:");
+    /* the height is the open list's */
+    p = emit_item(p, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_GROUP, 0, 66, 38, 52, 130,
+                  IDC_TERM_BAUD, 0x0085, NULL);
+    p = emit_item(p, SS_LEFT, 0, 6, 58, 188, 34, IDC_TERM_NOTE, 0x0082,
+                  L"Everything the Terminal receives appears at the speed of the modem "
+                  L"you choose. What you type is sent at once. Takes effect at the next "
+                  L"command.");
+    p = emit_item(p, BS_DEFPUSHBUTTON | WS_TABSTOP | WS_GROUP, 0, 202, 6, 46, 14,
+                  IDOK, 0x0080, L"OK");
+    p = emit_item(p, BS_PUSHBUTTON | WS_TABSTOP, 0, 202, 23, 46, 14,
+                  IDCANCEL, 0x0080, L"Cancel");
+    (void)p;
+    return (DLGTEMPLATE *)buf;
+}
+
+static void term_cfg_gray(HWND h)
+{
+    EnableWindow(GetDlgItem(h, IDC_TERM_BAUD_LBL), g_term_cfg.throttle);
+    EnableWindow(GetDlgItem(h, IDC_TERM_BAUD), g_term_cfg.throttle);
+}
+
+static INT_PTR CALLBACK term_cfg_proc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    switch (m) {
+    case WM_INITDIALOG: {
+        RECT rc;
+        int x = 0, y = 0, i;
+        GetWindowRect(h, &rc);
+        suite_center_popup(g_cfg_owner, rc.right - rc.left, rc.bottom - rc.top, &x, &y);
+        SetWindowPos(h, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        suite_config_terminal(&g_term_cfg);
+        for (i = 0; i < N_BAUDS; i++) {
+            SendDlgItemMessageW(h, IDC_TERM_BAUD, CB_ADDSTRING, 0, (LPARAM)k_bauds[i].label);
+            if (k_bauds[i].baud == g_term_cfg.baud)
+                SendDlgItemMessageW(h, IDC_TERM_BAUD, CB_SETCURSEL, (WPARAM)i, 0);
+        }
+        term_cfg_gray(h);
+        SetFocus(GetDlgItem(h, IDC_TERM_SCROLL));
+        return FALSE;
+    }
+    case WM_DRAWITEM: {
+        const DRAWITEMSTRUCT *di = (const DRAWITEMSTRUCT *)l;
+        char label[128];
+        if (!di || (di->CtlID != IDC_TERM_SCROLL && di->CtlID != IDC_TERM_THROTTLE)) return FALSE;
+        GetWindowTextA(di->hwndItem, label, sizeof label);
+        w31_draw_checkbox(di->hDC, &di->rcItem, label,
+                          (di->CtlID == IDC_TERM_SCROLL ? g_term_cfg.scrollback : g_term_cfg.throttle) != 0,
+                          (di->itemState & ODS_FOCUS) != 0,
+                          (di->itemState & ODS_DISABLED) != 0, NULL);
+        return TRUE;
+    }
+    case WM_COMMAND:
+        switch (LOWORD(w)) {
+        case IDC_TERM_SCROLL:
+        case IDC_TERM_THROTTLE:
+            if (HIWORD(w) == BN_CLICKED || HIWORD(w) == BN_DOUBLECLICKED) {
+                int *v = LOWORD(w) == IDC_TERM_SCROLL ? &g_term_cfg.scrollback : &g_term_cfg.throttle;
+                *v = !*v;
+                InvalidateRect(GetDlgItem(h, LOWORD(w)), NULL, FALSE);
+                term_cfg_gray(h);
+            }
+            return TRUE;
+        case IDOK: {
+            int i = (int)SendDlgItemMessageW(h, IDC_TERM_BAUD, CB_GETCURSEL, 0, 0);
+            if (i >= 0 && i < N_BAUDS) g_term_cfg.baud = k_bauds[i].baud;
+            if (!suite_config_set_terminal(&g_term_cfg)) {
+                MessageBoxW(h, L"Cannot write the configuration file.",
+                            L"Terminal", MB_OK | MB_ICONEXCLAMATION);
+                return TRUE;
+            }
+            EndDialog(h, 1);
+            return TRUE;
+        }
+        case IDCANCEL:
+            EndDialog(h, 0);
+            return TRUE;
+        }
+        return FALSE;
+    case WM_CLOSE:
+        EndDialog(h, 0);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+void suite_config_terminal_dialog(HWND owner)
+{
+    INT_PTR rc;
+    g_cfg_owner = owner;
+    rc = DialogBoxIndirectParamW(GetModuleHandleW(NULL), build_term_template(),
+                                 owner, term_cfg_proc, 0);
+    g_cfg_owner = NULL;
+    if (rc == 1) suite_set_status("Terminal: settings saved, from the next command.");
 }

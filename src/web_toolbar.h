@@ -59,6 +59,10 @@ HWND web_toolbar_button(HWND panel, int id, const char *label, int icon);
 HWND web_toolbar_throbber(HWND panel);
 /* Retro Web's view started / finished loading a user navigation. */
 void web_toolbar_set_busy(int busy);
+/* Navigator 2.1 (2026-11-30): a throbber for another tab (the Gemini tab),
+ * with its own state, never Retro Web's; and its busy switch. */
+HWND web_toolbar_throbber_own(HWND panel);
+void web_toolbar_set_busy_for(HWND throb, int busy);
 
 #ifdef __cplusplus
 }
